@@ -1,0 +1,171 @@
+[package]
+name = "zk-sql"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.70"
+authors = ["ZK-SQL Team"]
+description = "Zero-Knowledge Proof SQL Engine - Verifiable SQL queries without revealing data"
+license = "MIT"
+repository = "https://github.com/zk-sql/zk-sql"
+documentation = "https://docs.rs/zk-sql"
+readme = "README.md"
+keywords = ["zero-knowledge", "sql", "zk-proof", "privacy", "cryptography"]
+categories = ["cryptography", "database", "wasm"]
+include = ["src/**/*", "benches/**/*", "Cargo.toml", "README.md", "LICENSE"]
+
+[lib]
+name = "zk_sql"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["std"]
+std = []
+cuda = []                                                           # Enable CUDA GPU acceleration
+opencl = []                                                         # Enable OpenCL GPU acceleration
+wasm = ["wasm-bindgen", "console_error_panic_hook", "getrandom/js"]
+simd = []                                                           # Enable SIMD optimizations
+# Development features
+dev = ["std"]
+# Full feature set
+full = ["std", "simd"]
+
+[dependencies]
+# Custom implementation of Poseidon hash and Goldilocks field arithmetic
+# optimized for ZK-SQL operations. Provides:
+# - ZK-friendly Poseidon hash (width=12, S-box=x^7)
+# - Goldilocks field (p = 2^64 - 2^32 + 1) for fast 64-bit arithmetic
+# - Full control over constraint generation and proof structure
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# CSV parsing
+csv = "1.3"
+
+# Error handling
+anyhow = "1.0"
+thiserror = "1.0"
+
+# Parallel processing
+rayon = "1.10"
+
+# Logging and tracing
+log = "0.4"
+env_logger = "0.11"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# CLI
+clap = { version = "4.4", features = ["derive", "env"] }
+
+# Random number generation
+rand = "0.8"
+rand_chacha = "0.3"
+
+# Hex encoding
+hex = "0.4"
+
+# Memory mapping for zero-copy data access
+memmap2 = "0.9"
+
+# BigInt for large number operations
+num-bigint = "0.4"
+num-traits = "0.2"
+
+# Time and duration
+chrono = { version = "0.4", default-features = false, features = [
+    "std",
+    "clock",
+] }
+
+# Secure memory handling
+zeroize = { version = "1.7", features = ["derive"] }
+
+# Configuration
+config = "0.14"
+
+# Lazy static for global state
+lazy_static = "1.4"
+
+# WASM support (optional)
+wasm-bindgen = { version = "0.2", optional = true }
+console_error_panic_hook = { version = "0.1", optional = true }
+getrandom = { version = "0.2", optional = true }
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+tempfile = "3.10"
+proptest = "1.4"
+test-case = "3.3"
+tokio-test = "0.4"
+
+[[bench]]
+name = "merkle_bench"
+harness = false
+
+# Example binaries
+[[example]]
+name = "basic_query"
+path = "examples/basic_query.rs"
+
+[[example]]
+name = "join_demo"
+path = "examples/join_demo.rs"
+
+[[example]]
+name = "distributed_proving"
+path = "examples/distributed_proving.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+
+[profile.release-with-debug]
+inherits = "release"
+debug = true
+strip = false
+
+[profile.dev]
+opt-level = 1
+debug = true
+
+[profile.test]
+opt-level = 2
+debug = true
+
+[profile.bench]
+opt-level = 3
+lto = "thin"
+debug = false
+
+# WASM specific settings
+[profile.release.package."*"]
+opt-level = "s"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Os", "--enable-mutable-globals"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+# Lints configuration
+[lints.rust]
+unsafe_code = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+nursery = "warn"
+cargo = "warn"
+# Allow some pedantic lints
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"

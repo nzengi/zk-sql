@@ -1,0 +1,47 @@
+{
+  "general": {
+    "name": "zk-sql",
+    "version": "0.2.0",
+    "environment": "development"
+  },
+  "database": {
+    "storage_path": "./data",
+    "enable_mmap": true,
+    "cache_size_mb": 256,
+    "enable_compression": false
+  },
+  "prover": {
+    "max_workers": 4,
+    "enable_gpu": false,
+    "gpu_device": 0,
+    "enable_recursion": true,
+    "max_recursion_depth": 10,
+    "timeout_secs": 300,
+    "fri_blowup_factor": 8,
+    "fri_num_queries": 28
+  },
+  "security": {
+    "mode": "default",
+    "max_query_length": 10000,
+    "max_rows_per_table": 1000000,
+    "max_columns_per_table": 100,
+    "max_expression_depth": 50,
+    "max_joins": 10,
+    "max_subqueries": 5
+  },
+  "telemetry": {
+    "log_level": "info",
+    "enable_metrics": true,
+    "metrics_interval_secs": 60,
+    "enable_tracing": true
+  },
+  "performance": {
+    "chunk_size": 1000,
+    "parallel_queries": true,
+    "thread_pool_size": 4,
+    "enable_cache": true,
+    "cache_ttl_secs": 300,
+    "enable_prefetch": true
+  }
+}
+
