@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
-use tracing::{debug, error, info, instrument, span, warn, Level};
+use tracing::{error, info, instrument, span, warn, Level};
 
 /// Initialize the telemetry system
 pub fn init_telemetry(config: &TelemetryConfig) {

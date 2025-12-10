@@ -6,7 +6,7 @@
 use crate::compiler::constraints::ConstraintSystem;
 use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
 use crate::prover::proof::{
-    FriProof, ProofOpenings, ProofResult, ProverConfig, ProverError, ZkProof,
+    FriProof, ProofOpenings, ProverConfig, ProverError, ZkProof,
 };
 use crate::prover::recursive::{RecursiveProof, RecursiveProver};
 use rayon::prelude::*;

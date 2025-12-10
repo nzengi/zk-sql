@@ -3,9 +3,9 @@
 //! Executes SQL queries on committed tables and generates witnesses
 //! for ZK proof generation.
 
-use crate::data::commitment::{TableCommitment, QueryWitness, PublicInputs};
+use crate::data::commitment::{PublicInputs, QueryWitness, TableCommitment};
 use crate::data::poseidon::GoldilocksField;
-use crate::data::table::{Table, Row, TableSchema};
+use crate::data::table::{Row, Table};
 use crate::sql::ast::*;
 use std::cmp::Ordering;
 
@@ -23,7 +23,11 @@ impl std::fmt::Display for ExecutionError {
         match self {
             ExecutionError::ColumnNotFound(name) => write!(f, "Column not found: {}", name),
             ExecutionError::TypeMismatch { column, expected } => {
-                write!(f, "Type mismatch for column {}: expected {}", column, expected)
+                write!(
+                    f,
+                    "Type mismatch for column {}: expected {}",
+                    column, expected
+                )
             }
             ExecutionError::InvalidQuery(msg) => write!(f, "Invalid query: {}", msg),
             ExecutionError::TableNotFound(name) => write!(f, "Table not found: {}", name),
@@ -62,7 +66,8 @@ impl QueryResult {
         if let Some(aggs) = &self.aggregations {
             aggs.clone()
         } else {
-            self.rows.iter()
+            self.rows
+                .iter()
                 .flat_map(|(_, values)| values.iter().cloned())
                 .collect()
         }
@@ -108,7 +113,8 @@ impl<'a> QueryExecutor<'a> {
                     // SELECT * - return all values
                     row.values.clone()
                 } else {
-                    column_indices.iter()
+                    column_indices
+                        .iter()
                         .filter_map(|&col_idx| row.values.get(col_idx).copied())
                         .collect()
                 };
@@ -164,13 +170,19 @@ impl<'a> QueryExecutor<'a> {
                     return Ok(Vec::new());
                 }
                 SelectExpr::Column(name) => {
-                    let idx = self.table.schema.column_index(name)
+                    let idx = self
+                        .table
+                        .schema
+                        .column_index(name)
                         .ok_or_else(|| ExecutionError::ColumnNotFound(name.clone()))?;
                     indices.push(idx);
                 }
                 SelectExpr::Aggregate { column, .. } => {
                     if column != "*" {
-                        let idx = self.table.schema.column_index(column)
+                        let idx = self
+                            .table
+                            .schema
+                            .column_index(column)
                             .ok_or_else(|| ExecutionError::ColumnNotFound(column.clone()))?;
                         indices.push(idx);
                     }
@@ -185,7 +197,10 @@ impl<'a> QueryExecutor<'a> {
     }
 
     /// Find rows matching WHERE clause
-    fn find_matching_rows(&self, where_clause: &Option<WhereClause>) -> Result<Vec<usize>, ExecutionError> {
+    fn find_matching_rows(
+        &self,
+        where_clause: &Option<WhereClause>,
+    ) -> Result<Vec<usize>, ExecutionError> {
         match where_clause {
             None => {
                 // No WHERE clause - return all rows
@@ -216,9 +231,7 @@ impl<'a> QueryExecutor<'a> {
                     LogicalOp::Or => left_result || right_result,
                 })
             }
-            WhereClause::Not(inner) => {
-                Ok(!self.evaluate_where(inner, row)?)
-            }
+            WhereClause::Not(inner) => Ok(!self.evaluate_where(inner, row)?),
         }
     }
 
@@ -243,13 +256,19 @@ impl<'a> QueryExecutor<'a> {
     fn resolve_value(&self, value: &Value, row: &Row) -> Result<GoldilocksField, ExecutionError> {
         match value {
             Value::Column(name) => {
-                let idx = self.table.schema.column_index(name)
+                let idx = self
+                    .table
+                    .schema
+                    .column_index(name)
                     .ok_or_else(|| ExecutionError::ColumnNotFound(name.clone()))?;
-                row.values.get(idx).copied()
+                row.values
+                    .get(idx)
+                    .copied()
                     .ok_or_else(|| ExecutionError::ColumnNotFound(name.clone()))
             }
-            _ => value.to_field_element()
-                .ok_or_else(|| ExecutionError::InvalidQuery("NULL value in comparison".to_string()))
+            _ => value.to_field_element().ok_or_else(|| {
+                ExecutionError::InvalidQuery("NULL value in comparison".to_string())
+            }),
         }
     }
 
@@ -267,7 +286,10 @@ impl<'a> QueryExecutor<'a> {
         let order_cols: Vec<(usize, OrderDirection)> = orders
             .iter()
             .map(|ob| {
-                let col_idx = self.table.schema.column_index(&ob.column)
+                let col_idx = self
+                    .table
+                    .schema
+                    .column_index(&ob.column)
                     .ok_or_else(|| ExecutionError::ColumnNotFound(ob.column.clone()))?;
                 Ok((col_idx, ob.direction))
             })
@@ -297,11 +319,17 @@ impl<'a> QueryExecutor<'a> {
     }
 
     /// Apply LIMIT and OFFSET
-    fn apply_limit_offset(&self, indices: &[usize], limit: Option<usize>, offset: Option<usize>) -> Vec<usize> {
+    fn apply_limit_offset(
+        &self,
+        indices: &[usize],
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Vec<usize> {
         let start = offset.unwrap_or(0);
         let end = limit.map(|l| start + l).unwrap_or(indices.len());
 
-        indices.iter()
+        indices
+            .iter()
             .skip(start)
             .take(end - start)
             .copied()
@@ -318,74 +346,85 @@ impl<'a> QueryExecutor<'a> {
 
         for expr in select {
             if let SelectExpr::Aggregate { func, column } = expr {
-                let value = match func {
-                    AggregateFunc::Count => {
-                        GoldilocksField::new(matching_indices.len() as u64)
-                    }
-                    AggregateFunc::Sum => {
-                        if column == "*" {
-                            return Err(ExecutionError::InvalidQuery(
-                                "SUM(*) is not valid".to_string()
-                            ));
+                let value =
+                    match func {
+                        AggregateFunc::Count => GoldilocksField::new(matching_indices.len() as u64),
+                        AggregateFunc::Sum => {
+                            if column == "*" {
+                                return Err(ExecutionError::InvalidQuery(
+                                    "SUM(*) is not valid".to_string(),
+                                ));
+                            }
+                            let col_idx =
+                                self.table.schema.column_index(column).ok_or_else(|| {
+                                    ExecutionError::ColumnNotFound(column.clone())
+                                })?;
+
+                            let sum: u64 = matching_indices
+                                .iter()
+                                .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
+                                .map(|f| f.0)
+                                .sum();
+                            GoldilocksField::new(sum)
                         }
-                        let col_idx = self.table.schema.column_index(column)
-                            .ok_or_else(|| ExecutionError::ColumnNotFound(column.clone()))?;
-                        
-                        let sum: u64 = matching_indices.iter()
-                            .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
-                            .map(|f| f.0)
-                            .sum();
-                        GoldilocksField::new(sum)
-                    }
-                    AggregateFunc::Avg => {
-                        if column == "*" {
-                            return Err(ExecutionError::InvalidQuery(
-                                "AVG(*) is not valid".to_string()
-                            ));
+                        AggregateFunc::Avg => {
+                            if column == "*" {
+                                return Err(ExecutionError::InvalidQuery(
+                                    "AVG(*) is not valid".to_string(),
+                                ));
+                            }
+                            let col_idx =
+                                self.table.schema.column_index(column).ok_or_else(|| {
+                                    ExecutionError::ColumnNotFound(column.clone())
+                                })?;
+
+                            let sum: u64 = matching_indices
+                                .iter()
+                                .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
+                                .map(|f| f.0)
+                                .sum();
+                            let count = matching_indices.len() as u64;
+                            GoldilocksField::new(if count > 0 { sum / count } else { 0 })
                         }
-                        let col_idx = self.table.schema.column_index(column)
-                            .ok_or_else(|| ExecutionError::ColumnNotFound(column.clone()))?;
-                        
-                        let sum: u64 = matching_indices.iter()
-                            .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
-                            .map(|f| f.0)
-                            .sum();
-                        let count = matching_indices.len() as u64;
-                        GoldilocksField::new(if count > 0 { sum / count } else { 0 })
-                    }
-                    AggregateFunc::Min => {
-                        if column == "*" {
-                            return Err(ExecutionError::InvalidQuery(
-                                "MIN(*) is not valid".to_string()
-                            ));
+                        AggregateFunc::Min => {
+                            if column == "*" {
+                                return Err(ExecutionError::InvalidQuery(
+                                    "MIN(*) is not valid".to_string(),
+                                ));
+                            }
+                            let col_idx =
+                                self.table.schema.column_index(column).ok_or_else(|| {
+                                    ExecutionError::ColumnNotFound(column.clone())
+                                })?;
+
+                            let min = matching_indices
+                                .iter()
+                                .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
+                                .map(|f| f.0)
+                                .min()
+                                .unwrap_or(0);
+                            GoldilocksField::new(min)
                         }
-                        let col_idx = self.table.schema.column_index(column)
-                            .ok_or_else(|| ExecutionError::ColumnNotFound(column.clone()))?;
-                        
-                        let min = matching_indices.iter()
-                            .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
-                            .map(|f| f.0)
-                            .min()
-                            .unwrap_or(0);
-                        GoldilocksField::new(min)
-                    }
-                    AggregateFunc::Max => {
-                        if column == "*" {
-                            return Err(ExecutionError::InvalidQuery(
-                                "MAX(*) is not valid".to_string()
-                            ));
+                        AggregateFunc::Max => {
+                            if column == "*" {
+                                return Err(ExecutionError::InvalidQuery(
+                                    "MAX(*) is not valid".to_string(),
+                                ));
+                            }
+                            let col_idx =
+                                self.table.schema.column_index(column).ok_or_else(|| {
+                                    ExecutionError::ColumnNotFound(column.clone())
+                                })?;
+
+                            let max = matching_indices
+                                .iter()
+                                .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
+                                .map(|f| f.0)
+                                .max()
+                                .unwrap_or(0);
+                            GoldilocksField::new(max)
                         }
-                        let col_idx = self.table.schema.column_index(column)
-                            .ok_or_else(|| ExecutionError::ColumnNotFound(column.clone()))?;
-                        
-                        let max = matching_indices.iter()
-                            .filter_map(|&idx| self.table.rows[idx].values.get(col_idx))
-                            .map(|f| f.0)
-                            .max()
-                            .unwrap_or(0);
-                        GoldilocksField::new(max)
-                    }
-                };
+                    };
                 results.push(value);
             }
         }
@@ -394,16 +433,19 @@ impl<'a> QueryExecutor<'a> {
     }
 
     /// Build witness for ZK proof
-    fn build_witness(&self, indices: &[usize], query: &SqlQuery) -> Result<QueryWitness, ExecutionError> {
+    fn build_witness(
+        &self,
+        indices: &[usize],
+        query: &SqlQuery,
+    ) -> Result<QueryWitness, ExecutionError> {
         let mut witness = QueryWitness::new(self.commitment.root());
 
         // Add matching rows with their Merkle proofs
         for &idx in indices {
             let row = self.table.rows[idx].clone();
-            let proof = self.commitment.prove_row(idx)
-                .ok_or_else(|| ExecutionError::InvalidQuery(
-                    format!("Failed to generate proof for row {}", idx)
-                ))?;
+            let proof = self.commitment.prove_row(idx).ok_or_else(|| {
+                ExecutionError::InvalidQuery(format!("Failed to generate proof for row {}", idx))
+            })?;
             witness.add_row(idx, row, proof);
         }
 
@@ -437,18 +479,21 @@ impl<'a> QueryExecutor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::table::{Column, DataType};
+    use crate::data::table::{Column, DataType, TableSchema};
 
     fn create_test_table() -> Table {
-        let schema = TableSchema::new("employees", vec![
-            Column::new("id", DataType::UInt64, 0),
-            Column::new("age", DataType::UInt64, 1),
-            Column::new("salary", DataType::UInt64, 2),
-            Column::new("department", DataType::UInt64, 3),
-        ]);
+        let schema = TableSchema::new(
+            "employees",
+            vec![
+                Column::new("id", DataType::UInt64, 0),
+                Column::new("age", DataType::UInt64, 1),
+                Column::new("salary", DataType::UInt64, 2),
+                Column::new("department", DataType::UInt64, 3),
+            ],
+        );
 
         let mut table = Table::new(schema);
-        
+
         // Add test data
         let data = vec![
             vec![1, 25, 50000, 1],
@@ -462,9 +507,9 @@ mod tests {
         ];
 
         for row in data {
-            table.add_row(
-                row.into_iter().map(|v| GoldilocksField::new(v)).collect()
-            ).unwrap();
+            table
+                .add_row(row.into_iter().map(|v| GoldilocksField::new(v)).collect())
+                .unwrap();
         }
 
         table
@@ -504,9 +549,8 @@ mod tests {
         let commitment = TableCommitment::from_table(&table);
         let executor = QueryExecutor::new(&table, &commitment);
 
-        let query = SqlParser::parse(
-            "SELECT * FROM employees WHERE age > 25 AND salary >= 60000"
-        ).unwrap();
+        let query =
+            SqlParser::parse("SELECT * FROM employees WHERE age > 25 AND salary >= 60000").unwrap();
         let (result, witness) = executor.execute(&query).unwrap();
 
         // Should match: (30, 60000), (35, 70000), (45, 90000), (38, 75000), (32, 65000)
@@ -520,7 +564,8 @@ mod tests {
         let commitment = TableCommitment::from_table(&table);
         let executor = QueryExecutor::new(&table, &commitment);
 
-        let query = SqlParser::parse("SELECT COUNT(*) FROM employees WHERE department = 1").unwrap();
+        let query =
+            SqlParser::parse("SELECT COUNT(*) FROM employees WHERE department = 1").unwrap();
         let (result, _) = executor.execute(&query).unwrap();
 
         assert!(result.aggregations.is_some());
@@ -534,7 +579,8 @@ mod tests {
         let commitment = TableCommitment::from_table(&table);
         let executor = QueryExecutor::new(&table, &commitment);
 
-        let query = SqlParser::parse("SELECT SUM(salary) FROM employees WHERE department = 2").unwrap();
+        let query =
+            SqlParser::parse("SELECT SUM(salary) FROM employees WHERE department = 2").unwrap();
         let (result, _) = executor.execute(&query).unwrap();
 
         let aggs = result.aggregations.unwrap();
@@ -548,9 +594,8 @@ mod tests {
         let commitment = TableCommitment::from_table(&table);
         let executor = QueryExecutor::new(&table, &commitment);
 
-        let query = SqlParser::parse(
-            "SELECT salary FROM employees ORDER BY salary DESC LIMIT 3"
-        ).unwrap();
+        let query =
+            SqlParser::parse("SELECT salary FROM employees ORDER BY salary DESC LIMIT 3").unwrap();
         let (result, _) = executor.execute(&query).unwrap();
 
         assert_eq!(result.rows.len(), 3);
@@ -587,4 +632,3 @@ mod tests {
 
     use crate::sql::parser::SqlParser;
 }
-

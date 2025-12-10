@@ -5,7 +5,7 @@
 
 use crate::compiler::circuit::CompiledCircuit;
 use crate::compiler::constraints::ConstraintSystem;
-use crate::data::poseidon::{GoldilocksField, PoseidonHasher, GOLDILOCKS_PRIME};
+use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
 use crate::data::commitment::PublicInputs;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};

@@ -3,8 +3,10 @@
 //! Compiles SQL queries into ZK circuits by translating SQL operations
 //! into arithmetic constraints.
 
-use crate::compiler::constraints::{ConstraintSystem, Variable, SqlConstraint};
-use crate::compiler::gadgets::{GadgetBuilder, PoseidonGadget, MerkleGadget, AggregationGadget, RANGE_BITS};
+use crate::compiler::constraints::{ConstraintSystem, SqlConstraint, Variable};
+use crate::compiler::gadgets::{
+    AggregationGadget, GadgetBuilder, MerkleGadget, PoseidonGadget, RANGE_BITS,
+};
 use crate::data::poseidon::GoldilocksField;
 use crate::data::table::TableSchema;
 use crate::sql::ast::*;
@@ -100,32 +102,30 @@ impl CircuitCompiler {
     /// Compile a SQL query into a circuit
     pub fn compile(&self, query: &SqlQuery) -> Result<CompiledCircuit, CompileError> {
         let mut cs = ConstraintSystem::new();
-        
+
         // Allocate public inputs
         let public_inputs = self.allocate_public_inputs(&mut cs);
-        
+
         // Allocate row variables
         let row_variables = self.allocate_row_variables(&mut cs, query)?;
-        
+
         // Compile WHERE clause for each row
-        let match_vars: Vec<Variable> = row_variables.iter()
-            .map(|rv| rv.matches)
-            .collect();
-        
+        let match_vars: Vec<Variable> = row_variables.iter().map(|rv| rv.matches).collect();
+
         // Verify Merkle proofs for all rows
         for row_var in &row_variables {
             self.compile_merkle_verification(&mut cs, row_var, public_inputs.table_root);
         }
-        
+
         // Compile SELECT expressions
         let outputs = self.compile_select(&mut cs, query, &row_variables, &match_vars)?;
-        
+
         // Compute result commitment
         self.compile_result_commitment(&mut cs, &outputs, public_inputs.result_commitment);
-        
+
         // Compute and verify match count
         self.compile_match_count(&mut cs, &match_vars, public_inputs.num_matches);
-        
+
         Ok(CompiledCircuit {
             constraints: cs,
             public_inputs,
@@ -189,7 +189,9 @@ impl CircuitCompiler {
         let matches = cs.alloc_private();
 
         // Selected output values
-        let selected_values: Vec<Variable> = query.select.iter()
+        let selected_values: Vec<Variable> = query
+            .select
+            .iter()
             .filter_map(|expr| match expr {
                 SelectExpr::Column(_) | SelectExpr::All => Some(cs.alloc_private()),
                 SelectExpr::Aggregate { .. } => None, // Aggregates handled separately
@@ -220,13 +222,11 @@ impl CircuitCompiler {
                 let mut builder = GadgetBuilder::new(cs);
                 Ok(builder.constant(GoldilocksField::ONE))
             }
-            WhereClause::Condition(cond) => {
-                self.compile_condition(cs, cond, row_vars)
-            }
+            WhereClause::Condition(cond) => self.compile_condition(cs, cond, row_vars),
             WhereClause::Logical { left, op, right } => {
                 let left_var = self.compile_where(cs, left, row_vars)?;
                 let right_var = self.compile_where(cs, right, row_vars)?;
-                
+
                 let mut builder = GadgetBuilder::new(cs);
                 let result = match op {
                     LogicalOp::And => builder.and(left_var, right_var),
@@ -279,9 +279,7 @@ impl CircuitCompiler {
                 let lt = builder.less_than(left_var, right_var, RANGE_BITS);
                 builder.not(lt)
             }
-            Operator::Lt => {
-                builder.less_than(left_var, right_var, RANGE_BITS)
-            }
+            Operator::Lt => builder.less_than(left_var, right_var, RANGE_BITS),
             Operator::Le => {
                 // a <= b: equivalent to NOT (b < a)
                 let lt = builder.less_than(right_var, left_var, RANGE_BITS);
@@ -294,26 +292,32 @@ impl CircuitCompiler {
 
     /// Compile is_zero check: returns 1 if value == 0, 0 otherwise
     fn compile_is_zero(&self, cs: &mut ConstraintSystem, value: Variable) -> Variable {
+        use crate::compiler::constraints::WitnessHint;
+
         // is_zero(x) using inverse:
         // If x != 0: x * inv = 1, is_zero = 0
         // If x == 0: is_zero = 1
         // Constraint: x * is_zero = 0 (either x=0 or is_zero=0)
         // Constraint: (1 - is_zero) * x * inv = (1 - is_zero)
-        
+
         let is_zero = cs.alloc_private();
-        let _inv = cs.alloc_private();
+        let inv = cs.alloc_private();
         let output = cs.alloc_private();
-        
+
         // x * is_zero = 0
         cs.add_sql_constraint(SqlConstraint::And {
             left: value,
             right: is_zero,
             output,
         });
-        
-        // Simplified: we trust the prover to set is_zero correctly
-        // In production, need full inverse constraint
-        
+
+        // Add witness hint for is_zero computation
+        cs.add_witness_hint(WitnessHint::IsZero {
+            input: value,
+            output: is_zero,
+            inverse: inv,
+        });
+
         is_zero
     }
 
@@ -325,11 +329,11 @@ impl CircuitCompiler {
         row_vars: &RowVariables,
     ) -> Result<Variable, CompileError> {
         match value {
-            Value::Column(name) => {
-                row_vars.columns.get(name)
-                    .copied()
-                    .ok_or_else(|| CompileError::ColumnNotFound(name.clone()))
-            }
+            Value::Column(name) => row_vars
+                .columns
+                .get(name)
+                .copied()
+                .ok_or_else(|| CompileError::ColumnNotFound(name.clone())),
             Value::Integer(n) => {
                 let mut builder = GadgetBuilder::new(cs);
                 Ok(builder.constant(GoldilocksField::from(*n)))
@@ -353,9 +357,9 @@ impl CircuitCompiler {
                 let mut builder = GadgetBuilder::new(cs);
                 Ok(builder.constant(GoldilocksField::from(*value)))
             }
-            Value::Null => {
-                Err(CompileError::UnsupportedOperation("NULL values".to_string()))
-            }
+            Value::Null => Err(CompileError::UnsupportedOperation(
+                "NULL values".to_string(),
+            )),
         }
     }
 
@@ -366,12 +370,7 @@ impl CircuitCompiler {
         row_vars: &RowVariables,
         root: Variable,
     ) {
-        MerkleGadget::verify_membership(
-            cs,
-            row_vars.row_hash,
-            root,
-            &row_vars.merkle_path,
-        );
+        MerkleGadget::verify_membership(cs, row_vars.row_hash, root, &row_vars.merkle_path);
     }
 
     /// Compile SELECT expressions
@@ -392,11 +391,12 @@ impl CircuitCompiler {
                 }
                 SelectExpr::Column(name) => {
                     // Output this column for matching rows
-                    let col_vars: Vec<Variable> = row_vars.iter()
+                    let col_vars: Vec<Variable> = row_vars
+                        .iter()
                         .map(|rv| rv.columns.get(name).copied())
                         .collect::<Option<Vec<_>>>()
                         .ok_or_else(|| CompileError::ColumnNotFound(name.clone()))?;
-                    
+
                     // For each row, output value if matches, 0 otherwise
                     for (col_var, &match_var) in col_vars.iter().zip(match_vars.iter()) {
                         let mut builder = GadgetBuilder::new(cs);
@@ -405,7 +405,8 @@ impl CircuitCompiler {
                     }
                 }
                 SelectExpr::Aggregate { func, column } => {
-                    let agg_output = self.compile_aggregation(cs, *func, column, row_vars, match_vars)?;
+                    let agg_output =
+                        self.compile_aggregation(cs, *func, column, row_vars, match_vars)?;
                     outputs.push(agg_output);
                 }
                 SelectExpr::Literal(value) => {
@@ -428,40 +429,47 @@ impl CircuitCompiler {
         match_vars: &[Variable],
     ) -> Result<Variable, CompileError> {
         match func {
-            AggregateFunc::Count => {
-                Ok(AggregationGadget::conditional_count(cs, match_vars))
-            }
+            AggregateFunc::Count => Ok(AggregationGadget::conditional_count(cs, match_vars)),
             AggregateFunc::Sum => {
                 if column == "*" {
-                    return Err(CompileError::InvalidQuery("SUM(*) is not valid".to_string()));
+                    return Err(CompileError::InvalidQuery(
+                        "SUM(*) is not valid".to_string(),
+                    ));
                 }
-                let values: Vec<Variable> = row_vars.iter()
+                let values: Vec<Variable> = row_vars
+                    .iter()
                     .map(|rv| rv.columns.get(column).copied())
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(|| CompileError::ColumnNotFound(column.to_string()))?;
-                
+
                 Ok(AggregationGadget::conditional_sum(cs, &values, match_vars))
             }
             AggregateFunc::Min => {
                 if column == "*" {
-                    return Err(CompileError::InvalidQuery("MIN(*) is not valid".to_string()));
+                    return Err(CompileError::InvalidQuery(
+                        "MIN(*) is not valid".to_string(),
+                    ));
                 }
-                let values: Vec<Variable> = row_vars.iter()
+                let values: Vec<Variable> = row_vars
+                    .iter()
                     .map(|rv| rv.columns.get(column).copied())
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(|| CompileError::ColumnNotFound(column.to_string()))?;
-                
+
                 Ok(AggregationGadget::conditional_min(cs, &values, match_vars))
             }
             AggregateFunc::Max => {
                 if column == "*" {
-                    return Err(CompileError::InvalidQuery("MAX(*) is not valid".to_string()));
+                    return Err(CompileError::InvalidQuery(
+                        "MAX(*) is not valid".to_string(),
+                    ));
                 }
-                let values: Vec<Variable> = row_vars.iter()
+                let values: Vec<Variable> = row_vars
+                    .iter()
                     .map(|rv| rv.columns.get(column).copied())
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(|| CompileError::ColumnNotFound(column.to_string()))?;
-                
+
                 Ok(AggregationGadget::conditional_max(cs, &values, match_vars))
             }
             AggregateFunc::Avg => {
@@ -469,13 +477,16 @@ impl CircuitCompiler {
                 // In ZK, division is expensive - compute as sum and count separately
                 // Verifier can check: sum = avg * count
                 if column == "*" {
-                    return Err(CompileError::InvalidQuery("AVG(*) is not valid".to_string()));
+                    return Err(CompileError::InvalidQuery(
+                        "AVG(*) is not valid".to_string(),
+                    ));
                 }
-                let values: Vec<Variable> = row_vars.iter()
+                let values: Vec<Variable> = row_vars
+                    .iter()
                     .map(|rv| rv.columns.get(column).copied())
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(|| CompileError::ColumnNotFound(column.to_string()))?;
-                
+
                 // Return sum; verifier needs count to compute average
                 Ok(AggregationGadget::conditional_sum(cs, &values, match_vars))
             }
@@ -495,7 +506,7 @@ impl CircuitCompiler {
 
         // Hash all outputs
         let computed = PoseidonGadget::hash_many(cs, outputs.to_vec());
-        
+
         // Assert computed == expected
         let mut builder = GadgetBuilder::new(cs);
         builder.assert_equal(computed, expected);
@@ -509,7 +520,7 @@ impl CircuitCompiler {
         expected: Variable,
     ) {
         let computed = AggregationGadget::conditional_count(cs, match_vars);
-        
+
         let mut builder = GadgetBuilder::new(cs);
         builder.assert_equal(computed, expected);
     }
@@ -548,7 +559,8 @@ impl WitnessGenerator {
         for (row_vars, row_data) in self.circuit.row_variables.iter().zip(row_data.iter()) {
             witness[row_vars.index.index] = GoldilocksField::new(row_data.index as u64);
             witness[row_vars.row_hash.index] = row_data.row_hash;
-            witness[row_vars.matches.index] = GoldilocksField::new(if row_data.matches { 1 } else { 0 });
+            witness[row_vars.matches.index] =
+                GoldilocksField::new(if row_data.matches { 1 } else { 0 });
 
             // Set column values
             for (col_name, &var) in &row_vars.columns {
@@ -562,6 +574,13 @@ impl WitnessGenerator {
                 if let Some((sibling, direction)) = row_data.merkle_path.get(i) {
                     witness[sibling_var.index] = *sibling;
                     witness[direction_var.index] = GoldilocksField::new(*direction as u64);
+                }
+            }
+
+            // Set selected output values
+            for (i, val_var) in row_vars.selected_values.iter().enumerate() {
+                if let Some(val) = row_data.selected_values.get(i) {
+                    witness[val_var.index] = *val;
                 }
             }
         }
@@ -578,6 +597,7 @@ pub struct RowWitnessData {
     pub row_hash: GoldilocksField,
     pub merkle_path: Vec<(GoldilocksField, u8)>, // (sibling, direction)
     pub matches: bool,
+    pub selected_values: Vec<GoldilocksField>,
 }
 
 #[cfg(test)]
@@ -587,11 +607,14 @@ mod tests {
     use crate::sql::parser::SqlParser;
 
     fn create_test_schema() -> TableSchema {
-        TableSchema::new("employees", vec![
-            Column::new("id", DataType::UInt64, 0),
-            Column::new("age", DataType::UInt64, 1),
-            Column::new("salary", DataType::UInt64, 2),
-        ])
+        TableSchema::new(
+            "employees",
+            vec![
+                Column::new("id", DataType::UInt64, 0),
+                Column::new("age", DataType::UInt64, 1),
+                Column::new("salary", DataType::UInt64, 2),
+            ],
+        )
     }
 
     #[test]
@@ -611,7 +634,8 @@ mod tests {
         let schema = create_test_schema();
         let compiler = CircuitCompiler::new(schema, 10, 4);
 
-        let query = SqlParser::parse("SELECT COUNT(*) FROM employees WHERE salary >= 50000").unwrap();
+        let query =
+            SqlParser::parse("SELECT COUNT(*) FROM employees WHERE salary >= 50000").unwrap();
         let circuit = compiler.compile(&query).unwrap();
 
         assert!(!circuit.outputs.is_empty());
@@ -622,13 +646,12 @@ mod tests {
         let schema = create_test_schema();
         let compiler = CircuitCompiler::new(schema, 10, 4);
 
-        let query = SqlParser::parse(
-            "SELECT salary FROM employees WHERE age > 25 AND salary < 100000"
-        ).unwrap();
+        let query =
+            SqlParser::parse("SELECT salary FROM employees WHERE age > 25 AND salary < 100000")
+                .unwrap();
         let circuit = compiler.compile(&query).unwrap();
 
         // Should have constraints for both conditions
         assert!(circuit.constraints.num_constraints() > 0);
     }
 }
-

@@ -373,6 +373,33 @@ pub struct ConstraintSystem {
     pub sql_constraints: Vec<SqlConstraint>,
     /// R1CS constraints
     pub r1cs_constraints: Vec<R1CSConstraint>,
+    /// Witness computation hints for intermediate variables
+    pub witness_hints: Vec<WitnessHint>,
+}
+
+/// Hint for computing intermediate witness values
+#[derive(Debug, Clone)]
+pub enum WitnessHint {
+    /// output = left + right
+    Add { left: Variable, right: Variable, output: Variable },
+    /// output = left - right
+    Sub { left: Variable, right: Variable, output: Variable },
+    /// output = left * right
+    Mul { left: Variable, right: Variable, output: Variable },
+    /// output = constant
+    Constant { value: GoldilocksField, output: Variable },
+    /// output = 1 - input
+    Not { input: Variable, output: Variable },
+    /// output = left * right (boolean AND)
+    And { left: Variable, right: Variable, output: Variable },
+    /// output = left + right - left * right (boolean OR)
+    Or { left: Variable, right: Variable, output: Variable },
+    /// output = cond ? if_true : if_false
+    Select { condition: Variable, if_true: Variable, if_false: Variable, output: Variable },
+    /// output = 1 if input == 0, else 0
+    IsZero { input: Variable, output: Variable, inverse: Variable },
+    /// output = H(inputs)
+    PoseidonHash { inputs: Vec<Variable>, output: Variable },
 }
 
 impl ConstraintSystem {
@@ -414,6 +441,11 @@ impl ConstraintSystem {
         self.r1cs_constraints.push(constraint);
     }
 
+    /// Add a witness computation hint
+    pub fn add_witness_hint(&mut self, hint: WitnessHint) {
+        self.witness_hints.push(hint);
+    }
+
     /// Verify all constraints with given witness
     pub fn verify(&self, witness: &[GoldilocksField]) -> bool {
         if witness.len() < self.num_variables {
@@ -421,6 +453,73 @@ impl ConstraintSystem {
         }
         
         self.r1cs_constraints.iter().all(|c| c.verify(witness))
+    }
+
+    /// Propagate witness values using hints
+    /// This computes intermediate variable values from known inputs
+    pub fn propagate_witness(&self, witness: &mut [GoldilocksField]) {
+        use crate::data::poseidon::PoseidonHasher;
+        
+        for hint in &self.witness_hints {
+            match hint {
+                WitnessHint::Add { left, right, output } => {
+                    let l = witness[left.index];
+                    let r = witness[right.index];
+                    witness[output.index] = l.add(&r);
+                }
+                WitnessHint::Sub { left, right, output } => {
+                    let l = witness[left.index];
+                    let r = witness[right.index];
+                    witness[output.index] = l.sub(&r);
+                }
+                WitnessHint::Mul { left, right, output } => {
+                    let l = witness[left.index];
+                    let r = witness[right.index];
+                    witness[output.index] = l.mul(&r);
+                }
+                WitnessHint::Constant { value, output } => {
+                    witness[output.index] = *value;
+                }
+                WitnessHint::Not { input, output } => {
+                    let i = witness[input.index];
+                    witness[output.index] = GoldilocksField::ONE.sub(&i);
+                }
+                WitnessHint::And { left, right, output } => {
+                    let l = witness[left.index];
+                    let r = witness[right.index];
+                    witness[output.index] = l.mul(&r);
+                }
+                WitnessHint::Or { left, right, output } => {
+                    let l = witness[left.index];
+                    let r = witness[right.index];
+                    // a + b - a*b
+                    witness[output.index] = l.add(&r).sub(&l.mul(&r));
+                }
+                WitnessHint::Select { condition, if_true, if_false, output } => {
+                    let c = witness[condition.index];
+                    let t = witness[if_true.index];
+                    let f = witness[if_false.index];
+                    // out = c * t + (1 - c) * f = f + c * (t - f)
+                    witness[output.index] = f.add(&c.mul(&t.sub(&f)));
+                }
+                WitnessHint::IsZero { input, output, inverse } => {
+                    let i = witness[input.index];
+                    if i.0 == 0 {
+                        witness[output.index] = GoldilocksField::ONE;
+                        witness[inverse.index] = GoldilocksField::ZERO;
+                    } else {
+                        witness[output.index] = GoldilocksField::ZERO;
+                        witness[inverse.index] = i.inverse().unwrap_or(GoldilocksField::ZERO);
+                    }
+                }
+                WitnessHint::PoseidonHash { inputs, output } => {
+                    let vals: Vec<GoldilocksField> = inputs.iter()
+                        .map(|v| witness[v.index])
+                        .collect();
+                    witness[output.index] = PoseidonHasher::hash_many(&vals);
+                }
+            }
+        }
     }
 
     /// Get constraint count

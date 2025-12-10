@@ -4,9 +4,9 @@
 //! Allows combining multiple proofs into a single proof for efficiency.
 
 use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
-use crate::prover::proof::{ZkProof, ProofResult, FriProof, FriQueryRound, ProofOpenings};
+use crate::prover::proof::{ZkProof, FriProof, ProofOpenings};
 use crate::prover::verifier::{VerificationKey, VerificationResult, Verifier};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Configuration for recursive proving
 #[derive(Debug, Clone)]

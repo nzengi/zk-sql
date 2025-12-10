@@ -4,11 +4,10 @@
 
 use crate::wasm::types::*;
 use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
-use crate::data::table::{Table, TableSchema, Column, DataType, Row};
+use crate::data::table::{Table, TableSchema, Column, DataType};
 use crate::data::commitment::TableCommitment;
 use crate::sql::parser::SqlParser;
 use crate::sql::executor::QueryExecutor;
-use crate::sql::ast::Value;
 use std::collections::HashMap;
 
 #[cfg(target_arch = "wasm32")]

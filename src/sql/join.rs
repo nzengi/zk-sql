@@ -6,7 +6,7 @@
 use crate::data::commitment::TableCommitment;
 use crate::data::merkle::MerkleProof;
 use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
-use crate::data::table::{Column, DataType, Row, Table, TableSchema};
+use crate::data::table::{Column, Table, TableSchema};
 use std::collections::HashMap;
 
 /// JOIN type
@@ -571,6 +571,7 @@ impl From<crate::data::table::TableError> for JoinError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::table::{Column, DataType, TableSchema};
 
     fn create_employees_table() -> Table {
         let schema = TableSchema::new(

@@ -3,7 +3,6 @@
 //! This module provides comprehensive error types for all ZK-SQL operations.
 //! All errors implement standard traits and provide detailed context for debugging.
 
-use std::fmt;
 use thiserror::Error;
 
 /// Main error type for ZK-SQL operations

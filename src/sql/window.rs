@@ -5,8 +5,8 @@
 
 use crate::data::commitment::TableCommitment;
 use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
-use crate::data::table::{Column, DataType, Row, Table, TableSchema};
-use crate::sql::ast::{OrderDirection, Value};
+use crate::data::table::Table;
+use crate::sql::ast::OrderDirection;
 use std::collections::HashMap;
 
 /// Window function type
@@ -715,6 +715,7 @@ impl std::error::Error for WindowError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::table::{Column, DataType, TableSchema};
 
     fn create_test_table() -> Table {
         let schema = TableSchema::new(

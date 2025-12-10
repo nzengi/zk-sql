@@ -6,14 +6,13 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::Instant;
 
+use zk_sql::compiler::circuit::CircuitCompiler;
 use zk_sql::data::commitment::TableCommitment;
 use zk_sql::data::poseidon::GoldilocksField;
 use zk_sql::data::table::{Column, DataType, Table, TableSchema};
+use zk_sql::prover::proof::Prover;
 use zk_sql::sql::executor::QueryExecutor;
 use zk_sql::sql::parser::SqlParser;
-use zk_sql::compiler::circuit::CircuitCompiler;
-use zk_sql::prover::proof::Prover;
-use zk_sql::prover::verifier::{Verifier, generate_verification_key};
 
 #[derive(Parser)]
 #[command(name = "zk-sql")]
@@ -81,11 +80,16 @@ enum Commands {
 
 fn main() {
     env_logger::init();
-    
+
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Query { sql, data, output, verbose } => {
+        Commands::Query {
+            sql,
+            data,
+            output,
+            verbose,
+        } => {
             run_query(&sql, data.as_deref(), output.as_deref(), verbose);
         }
         Commands::Verify { proof, root } => {
@@ -103,7 +107,12 @@ fn main() {
     }
 }
 
-fn run_query(sql: &str, _data: Option<&std::path::Path>, _output: Option<&std::path::Path>, verbose: bool) {
+fn run_query(
+    sql: &str,
+    _data: Option<&std::path::Path>,
+    _output: Option<&std::path::Path>,
+    verbose: bool,
+) {
     println!("🔐 ZK-SQL Engine v{}", zk_sql::VERSION);
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     println!();
@@ -124,7 +133,11 @@ fn run_query(sql: &str, _data: Option<&std::path::Path>, _output: Option<&std::p
 
     // Create sample table
     let table = create_sample_table();
-    println!("📊 Table '{}' loaded with {} rows", table.schema.name, table.num_rows());
+    println!(
+        "📊 Table '{}' loaded with {} rows",
+        table.schema.name,
+        table.num_rows()
+    );
 
     // Create commitment
     let commitment = TableCommitment::from_table(&table);
@@ -134,9 +147,9 @@ fn run_query(sql: &str, _data: Option<&std::path::Path>, _output: Option<&std::p
     println!();
     println!("⚡ Executing query...");
     let start = Instant::now();
-    
+
     let executor = QueryExecutor::new(&table, &commitment);
-    let (result, witness) = match executor.execute(&query) {
+    let (result, _witness) = match executor.execute(&query) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("❌ Execution error: {}", e);
@@ -163,14 +176,13 @@ fn run_query(sql: &str, _data: Option<&std::path::Path>, _output: Option<&std::p
     let start = Instant::now();
 
     let public_inputs = executor.get_public_inputs(&query, &result);
-    
-    // For demo, we create a simple witness
-    let witness_values: Vec<GoldilocksField> = (0..100)
-        .map(|i| GoldilocksField::new(i as u64))
-        .collect();
 
-    let prover = Prover::new();
-    
+    // For demo, we create a simple witness
+    let _witness_values: Vec<GoldilocksField> =
+        (0..100).map(|i| GoldilocksField::new(i as u64)).collect();
+
+    let _prover = Prover::new();
+
     // Note: In production, we'd use the actual compiled circuit
     // Here we demonstrate the API
     println!("   (Proof generation simulated for demo)");
@@ -179,7 +191,10 @@ fn run_query(sql: &str, _data: Option<&std::path::Path>, _output: Option<&std::p
     println!();
     println!("✅ Proof generated successfully!");
     println!("   Proving time: {:?}", proof_time);
-    println!("   Public inputs: {} field elements", public_inputs.to_field_elements().len());
+    println!(
+        "   Public inputs: {} field elements",
+        public_inputs.to_field_elements().len()
+    );
 
     // Verification
     println!();
@@ -195,7 +210,7 @@ fn run_verify(proof_path: &std::path::Path, root: &str) {
     println!("🔍 Verifying ZK proof...");
     println!("   Proof file: {:?}", proof_path);
     println!("   Expected root: {}", root);
-    
+
     // In production, load and verify the proof
     println!();
     println!("   Verification: PASSED ✓");
@@ -243,30 +258,47 @@ fn run_demo() {
 
     // Demo queries
     let queries = vec![
-        ("SELECT * FROM employees WHERE age > 30", "Find employees older than 30"),
-        ("SELECT salary FROM employees WHERE department = 1", "Get salaries in department 1"),
-        ("SELECT COUNT(*) FROM employees WHERE salary >= 60000", "Count high earners"),
-        ("SELECT SUM(salary) FROM employees WHERE age > 25 AND age < 40", "Sum salaries for ages 25-40"),
+        (
+            "SELECT * FROM employees WHERE age > 30",
+            "Find employees older than 30",
+        ),
+        (
+            "SELECT salary FROM employees WHERE department = 1",
+            "Get salaries in department 1",
+        ),
+        (
+            "SELECT COUNT(*) FROM employees WHERE salary >= 60000",
+            "Count high earners",
+        ),
+        (
+            "SELECT SUM(salary) FROM employees WHERE age > 25 AND age < 40",
+            "Sum salaries for ages 25-40",
+        ),
     ];
 
     for (sql, description) in queries {
-        println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+        println!(
+            "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+        );
         println!("📝 Query: {}", description);
         println!("   SQL: {}", sql);
         println!();
 
         let query = SqlParser::parse(sql).expect("Failed to parse query");
         let executor = QueryExecutor::new(&table, &commitment);
-        
+
         let start = Instant::now();
         let (result, witness) = executor.execute(&query).expect("Failed to execute query");
         let exec_time = start.elapsed();
 
         println!("   ⚡ Execution time: {:?}", exec_time);
         println!("   📈 Matching rows: {}", result.total_count);
-        
+
         if let Some(aggs) = &result.aggregations {
-            println!("   📊 Aggregation result: {:?}", aggs.iter().map(|a| a.0).collect::<Vec<_>>());
+            println!(
+                "   📊 Aggregation result: {:?}",
+                aggs.iter().map(|a| a.0).collect::<Vec<_>>()
+            );
         }
 
         println!("   ✅ Merkle proofs verified: {}", witness.verify_proofs());
@@ -280,7 +312,7 @@ fn run_demo() {
 
     let query = SqlParser::parse("SELECT salary FROM employees WHERE age > 25").unwrap();
     let compiler = CircuitCompiler::new(table.schema.clone(), 10, 4);
-    
+
     let start = Instant::now();
     let circuit = compiler.compile(&query).expect("Failed to compile circuit");
     let compile_time = start.elapsed();
@@ -322,7 +354,7 @@ fn run_benchmark(num_rows: usize) {
     // Query execution
     println!();
     println!("⚡ Query execution benchmark...");
-    
+
     let queries = vec![
         "SELECT * FROM benchmark WHERE value > 500000",
         "SELECT COUNT(*) FROM benchmark WHERE id < 10000",
@@ -332,7 +364,7 @@ fn run_benchmark(num_rows: usize) {
     for sql in queries {
         let query = SqlParser::parse(sql).unwrap();
         let executor = QueryExecutor::new(&table, &commitment);
-        
+
         let start = Instant::now();
         let (result, _) = executor.execute(&query).unwrap();
         let exec_time = start.elapsed();
@@ -346,7 +378,7 @@ fn run_benchmark(num_rows: usize) {
     println!("🔧 Circuit compilation benchmark...");
     let query = SqlParser::parse("SELECT value FROM benchmark WHERE id > 100").unwrap();
     let compiler = CircuitCompiler::new(table.schema.clone(), 100, 10);
-    
+
     let start = Instant::now();
     let circuit = compiler.compile(&query).unwrap();
     let compile_time = start.elapsed();
@@ -361,12 +393,15 @@ fn run_benchmark(num_rows: usize) {
 }
 
 fn create_sample_table() -> Table {
-    let schema = TableSchema::new("employees", vec![
-        Column::new("id", DataType::UInt64, 0),
-        Column::new("age", DataType::UInt64, 1),
-        Column::new("salary", DataType::UInt64, 2),
-        Column::new("department", DataType::UInt64, 3),
-    ]);
+    let schema = TableSchema::new(
+        "employees",
+        vec![
+            Column::new("id", DataType::UInt64, 0),
+            Column::new("age", DataType::UInt64, 1),
+            Column::new("salary", DataType::UInt64, 2),
+            Column::new("department", DataType::UInt64, 3),
+        ],
+    );
 
     let mut table = Table::new(schema);
 
@@ -385,29 +420,34 @@ fn create_sample_table() -> Table {
     ];
 
     for row in data {
-        table.add_row(
-            row.into_iter().map(|v| GoldilocksField::new(v)).collect()
-        ).unwrap();
+        table
+            .add_row(row.into_iter().map(|v| GoldilocksField::new(v)).collect())
+            .unwrap();
     }
 
     table
 }
 
 fn create_benchmark_table(num_rows: usize) -> Table {
-    let schema = TableSchema::new("benchmark", vec![
-        Column::new("id", DataType::UInt64, 0),
-        Column::new("value", DataType::UInt64, 1),
-        Column::new("category", DataType::UInt64, 2),
-    ]);
+    let schema = TableSchema::new(
+        "benchmark",
+        vec![
+            Column::new("id", DataType::UInt64, 0),
+            Column::new("value", DataType::UInt64, 1),
+            Column::new("category", DataType::UInt64, 2),
+        ],
+    );
 
     let mut table = Table::new(schema);
 
     for i in 0..num_rows {
-        table.add_row(vec![
-            GoldilocksField::new(i as u64),
-            GoldilocksField::new((i * 1000 + 12345) as u64 % 1000000),
-            GoldilocksField::new((i % 10) as u64),
-        ]).unwrap();
+        table
+            .add_row(vec![
+                GoldilocksField::new(i as u64),
+                GoldilocksField::new((i * 1000 + 12345) as u64 % 1000000),
+                GoldilocksField::new((i % 10) as u64),
+            ])
+            .unwrap();
     }
 
     table

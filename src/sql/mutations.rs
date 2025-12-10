@@ -3,10 +3,10 @@
 //! Implements data mutation operations that generate ZK proofs
 //! to verify the correctness of the mutation without revealing data.
 
-use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
-use crate::data::table::{Table, Row, TableSchema, Column, DataType, TableError};
 use crate::data::commitment::TableCommitment;
-use crate::data::merkle::{MerkleTree, MerkleProof};
+use crate::data::merkle::MerkleProof;
+use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
+use crate::data::table::{Row, Table, TableError};
 use crate::sql::ast::*;
 use serde::{Deserialize, Serialize};
 
@@ -163,7 +163,9 @@ impl From<&MerkleProof> for MerkleProofData {
         Self {
             leaf_index: proof.leaf_index,
             leaf: proof.leaf,
-            path: proof.path.iter()
+            path: proof
+                .path
+                .iter()
                 .map(|step| (step.sibling, step.direction as u8))
                 .collect(),
             root: proof.root,
@@ -221,13 +223,13 @@ impl MutationExecutor {
         // Insert each row
         for values in &stmt.values {
             let row_index = self.table.num_rows();
-            
+
             // Convert values to field elements
             let field_values = self.convert_values(values, &stmt.columns)?;
-            
+
             // Add row to table
             self.table.add_row(field_values)?;
-            
+
             // Create row proof
             let new_row = self.table.get_row(row_index).unwrap();
             row_proofs.push(RowMutationProof {
@@ -285,12 +287,17 @@ impl MutationExecutor {
         let matching_indices = self.find_matching_rows(&stmt.where_clause)?;
 
         // Get column indices for SET clauses
-        let set_indices: Vec<(usize, GoldilocksField)> = stmt.set_clauses
+        let set_indices: Vec<(usize, GoldilocksField)> = stmt
+            .set_clauses
             .iter()
             .map(|(col, val)| {
-                let idx = self.table.schema.column_index(col)
+                let idx = self
+                    .table
+                    .schema
+                    .column_index(col)
                     .ok_or_else(|| MutationError::ColumnNotFound(col.clone()))?;
-                let field_val = val.to_field_element()
+                let field_val = val
+                    .to_field_element()
                     .ok_or_else(|| MutationError::InvalidValue("NULL not supported".to_string()))?;
                 Ok((idx, field_val))
             })
@@ -420,7 +427,8 @@ impl MutationExecutor {
         values: &[Value],
         columns: &Option<Vec<String>>,
     ) -> Result<Vec<GoldilocksField>, MutationError> {
-        let expected_cols = columns.as_ref()
+        let expected_cols = columns
+            .as_ref()
             .map(|c| c.len())
             .unwrap_or(self.table.schema.num_columns());
 
@@ -431,14 +439,20 @@ impl MutationExecutor {
             });
         }
 
-        values.iter()
-            .map(|v| v.to_field_element()
-                .ok_or_else(|| MutationError::InvalidValue("NULL not supported".to_string())))
+        values
+            .iter()
+            .map(|v| {
+                v.to_field_element()
+                    .ok_or_else(|| MutationError::InvalidValue("NULL not supported".to_string()))
+            })
             .collect()
     }
 
     /// Find rows matching WHERE clause
-    fn find_matching_rows(&self, where_clause: &Option<WhereClause>) -> Result<Vec<usize>, MutationError> {
+    fn find_matching_rows(
+        &self,
+        where_clause: &Option<WhereClause>,
+    ) -> Result<Vec<usize>, MutationError> {
         match where_clause {
             None => Ok((0..self.table.num_rows()).collect()),
             Some(clause) => {
@@ -489,12 +503,16 @@ impl MutationExecutor {
     fn resolve_value(&self, value: &Value, row: &Row) -> Result<GoldilocksField, MutationError> {
         match value {
             Value::Column(name) => {
-                let idx = self.table.schema.column_index(name)
+                let idx = self
+                    .table
+                    .schema
+                    .column_index(name)
                     .ok_or_else(|| MutationError::ColumnNotFound(name.clone()))?;
                 Ok(row.values[idx])
             }
-            _ => value.to_field_element()
-                .ok_or_else(|| MutationError::InvalidValue("NULL not supported".to_string()))
+            _ => value
+                .to_field_element()
+                .ok_or_else(|| MutationError::InvalidValue("NULL not supported".to_string())),
         }
     }
 
@@ -556,7 +574,11 @@ impl std::fmt::Display for MutationError {
             MutationError::TableNotFound(t) => write!(f, "Table not found: {}", t),
             MutationError::ColumnNotFound(c) => write!(f, "Column not found: {}", c),
             MutationError::ColumnCountMismatch { expected, got } => {
-                write!(f, "Column count mismatch: expected {}, got {}", expected, got)
+                write!(
+                    f,
+                    "Column count mismatch: expected {}, got {}",
+                    expected, got
+                )
             }
             MutationError::InvalidValue(msg) => write!(f, "Invalid value: {}", msg),
             MutationError::TableError(msg) => write!(f, "Table error: {}", msg),
@@ -606,18 +628,40 @@ pub fn verify_mutation_proof(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::table::{Column, DataType, TableSchema};
 
     fn create_test_table() -> Table {
-        let schema = TableSchema::new("users", vec![
-            Column::new("id", DataType::UInt64, 0),
-            Column::new("age", DataType::UInt64, 1),
-            Column::new("score", DataType::UInt64, 2),
-        ]);
+        let schema = TableSchema::new(
+            "users",
+            vec![
+                Column::new("id", DataType::UInt64, 0),
+                Column::new("age", DataType::UInt64, 1),
+                Column::new("score", DataType::UInt64, 2),
+            ],
+        );
 
         let mut table = Table::new(schema);
-        table.add_row(vec![GoldilocksField::new(1), GoldilocksField::new(25), GoldilocksField::new(100)]).unwrap();
-        table.add_row(vec![GoldilocksField::new(2), GoldilocksField::new(30), GoldilocksField::new(200)]).unwrap();
-        table.add_row(vec![GoldilocksField::new(3), GoldilocksField::new(35), GoldilocksField::new(300)]).unwrap();
+        table
+            .add_row(vec![
+                GoldilocksField::new(1),
+                GoldilocksField::new(25),
+                GoldilocksField::new(100),
+            ])
+            .unwrap();
+        table
+            .add_row(vec![
+                GoldilocksField::new(2),
+                GoldilocksField::new(30),
+                GoldilocksField::new(200),
+            ])
+            .unwrap();
+        table
+            .add_row(vec![
+                GoldilocksField::new(3),
+                GoldilocksField::new(35),
+                GoldilocksField::new(300),
+            ])
+            .unwrap();
         table
     }
 
@@ -627,8 +671,11 @@ mod tests {
         let mut executor = MutationExecutor::new(table);
         let old_root = executor.commitment().root();
 
-        let stmt = InsertStatement::new("users")
-            .values(vec![Value::Integer(4), Value::Integer(40), Value::Integer(400)]);
+        let stmt = InsertStatement::new("users").values(vec![
+            Value::Integer(4),
+            Value::Integer(40),
+            Value::Integer(400),
+        ]);
 
         let result = executor.insert(&stmt).unwrap();
 
@@ -654,7 +701,7 @@ mod tests {
         let result = executor.update(&stmt).unwrap();
 
         assert_eq!(result.rows_affected, 1);
-        
+
         // Verify the update
         let row = result.table.get_row(1).unwrap();
         assert_eq!(row.values[2].0, 999);
@@ -665,12 +712,11 @@ mod tests {
         let table = create_test_table();
         let mut executor = MutationExecutor::new(table);
 
-        let stmt = DeleteStatement::new("users")
-            .where_clause(WhereClause::condition(
-                Value::Column("age".to_string()),
-                Operator::Lt,
-                Value::Integer(30),
-            ));
+        let stmt = DeleteStatement::new("users").where_clause(WhereClause::condition(
+            Value::Column("age".to_string()),
+            Operator::Lt,
+            Value::Integer(30),
+        ));
 
         let result = executor.delete(&stmt).unwrap();
 
@@ -684,8 +730,11 @@ mod tests {
         let mut executor = MutationExecutor::new(table);
         let old_root = executor.commitment().root();
 
-        let stmt = InsertStatement::new("users")
-            .values(vec![Value::Integer(4), Value::Integer(40), Value::Integer(400)]);
+        let stmt = InsertStatement::new("users").values(vec![
+            Value::Integer(4),
+            Value::Integer(40),
+            Value::Integer(400),
+        ]);
 
         let result = executor.insert(&stmt).unwrap();
         let new_root = result.commitment.root();
@@ -694,4 +743,3 @@ mod tests {
         assert!(!verify_mutation_proof(&result.proof, new_root, old_root)); // Wrong order
     }
 }
-

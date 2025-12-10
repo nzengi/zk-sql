@@ -5,9 +5,9 @@
 
 use crate::data::commitment::TableCommitment;
 use crate::data::poseidon::{GoldilocksField, PoseidonHasher};
-use crate::data::table::{Column, DataType, Row, Table, TableSchema};
+use crate::data::table::Table;
 use crate::sql::ast::*;
-use crate::sql::executor::{ExecutionError, QueryExecutor, QueryResult};
+use crate::sql::executor::{QueryExecutor, QueryResult};
 use std::collections::HashSet;
 
 /// Subquery type
@@ -406,7 +406,7 @@ impl CorrelatedSubquery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::table::{Column, DataType};
+    use crate::data::table::{Column, DataType, TableSchema};
 
     fn create_test_table() -> Table {
         let schema = TableSchema::new(

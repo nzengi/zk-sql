@@ -3,7 +3,7 @@
 //! Reusable circuit components (gadgets) for common operations.
 //! These are building blocks for more complex SQL operations.
 
-use crate::compiler::constraints::{ConstraintSystem, Variable, SqlConstraint, LinearCombination, R1CSConstraint};
+use crate::compiler::constraints::{ConstraintSystem, Variable, SqlConstraint, LinearCombination, R1CSConstraint, WitnessHint};
 use crate::data::poseidon::GoldilocksField;
 
 /// Number of bits for range checks (64-bit values)
@@ -45,6 +45,11 @@ impl<'a> GadgetBuilder<'a> {
             right: b,
             output,
         });
+        self.cs.add_witness_hint(WitnessHint::And {
+            left: a,
+            right: b,
+            output,
+        });
         output
     }
 
@@ -52,6 +57,11 @@ impl<'a> GadgetBuilder<'a> {
     pub fn or(&mut self, a: Variable, b: Variable) -> Variable {
         let output = self.cs.alloc_private();
         self.cs.add_sql_constraint(SqlConstraint::Or {
+            left: a,
+            right: b,
+            output,
+        });
+        self.cs.add_witness_hint(WitnessHint::Or {
             left: a,
             right: b,
             output,
@@ -66,6 +76,10 @@ impl<'a> GadgetBuilder<'a> {
             input: a,
             output,
         });
+        self.cs.add_witness_hint(WitnessHint::Not {
+            input: a,
+            output,
+        });
         output
     }
 
@@ -73,6 +87,12 @@ impl<'a> GadgetBuilder<'a> {
     pub fn select(&mut self, condition: Variable, if_true: Variable, if_false: Variable) -> Variable {
         let output = self.cs.alloc_private();
         self.cs.add_sql_constraint(SqlConstraint::Select {
+            condition,
+            if_true,
+            if_false,
+            output,
+        });
+        self.cs.add_witness_hint(WitnessHint::Select {
             condition,
             if_true,
             if_false,
@@ -157,6 +177,11 @@ impl<'a> GadgetBuilder<'a> {
             LinearCombination::variable(b),
             LinearCombination::variable(output),
         ));
+        self.cs.add_witness_hint(WitnessHint::Mul {
+            left: a,
+            right: b,
+            output,
+        });
         output
     }
 
@@ -168,6 +193,11 @@ impl<'a> GadgetBuilder<'a> {
             sum,
             LinearCombination::variable(output),
         ));
+        self.cs.add_witness_hint(WitnessHint::Add {
+            left: a,
+            right: b,
+            output,
+        });
         output
     }
 
@@ -180,6 +210,11 @@ impl<'a> GadgetBuilder<'a> {
             diff,
             LinearCombination::variable(output),
         ));
+        self.cs.add_witness_hint(WitnessHint::Sub {
+            left: a,
+            right: b,
+            output,
+        });
         output
     }
 
@@ -191,6 +226,10 @@ impl<'a> GadgetBuilder<'a> {
             LinearCombination::variable(var),
             LinearCombination::constant(value),
         ));
+        self.cs.add_witness_hint(WitnessHint::Constant {
+            value,
+            output: var,
+        });
         var
     }
 
@@ -279,8 +318,13 @@ impl PoseidonGadget {
         right: Variable,
     ) -> Variable {
         let output = cs.alloc_private();
+        let inputs = vec![left, right];
         cs.add_sql_constraint(SqlConstraint::PoseidonHash {
-            inputs: vec![left, right],
+            inputs: inputs.clone(),
+            output,
+        });
+        cs.add_witness_hint(WitnessHint::PoseidonHash {
+            inputs,
             output,
         });
         output
@@ -293,6 +337,10 @@ impl PoseidonGadget {
     ) -> Variable {
         let output = cs.alloc_private();
         cs.add_sql_constraint(SqlConstraint::PoseidonHash {
+            inputs: inputs.clone(),
+            output,
+        });
+        cs.add_witness_hint(WitnessHint::PoseidonHash {
             inputs,
             output,
         });
