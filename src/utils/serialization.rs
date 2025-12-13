@@ -1,28 +1,77 @@
-//! Serialization Utilities
+//! Serialization utilities for ZK-SQL
 //!
-//! Provides serialization and deserialization for ZK-SQL data structures.
+//! Provides binary, JSON, and hex serialization for ZK proofs and related data structures.
 
 use crate::data::poseidon::GoldilocksField;
-use crate::prover::proof::ZkProof;
-use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use crate::prover::{ZkProof, ProofMetadata};
+use std::io::Read;
 
 /// Serialization format
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum SerializationFormat {
-    /// JSON format (human readable)
+    /// JSON format
     Json,
-    /// Binary format (compact)
+    /// Compact binary format
     Binary,
     /// Hex-encoded binary
     Hex,
 }
 
-/// Serialize a proof to bytes
+/// Serialization error
+#[derive(Debug)]
+pub enum SerializationError {
+    IoError(String),
+    JsonError(String),
+    InvalidData(String),
+}
+
+impl std::fmt::Display for SerializationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SerializationError::IoError(e) => write!(f, "IO error: {}", e),
+            SerializationError::JsonError(e) => write!(f, "JSON error: {}", e),
+            SerializationError::InvalidData(e) => write!(f, "Invalid data: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for SerializationError {}
+
+/// JSON-serializable proof structure
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ZkProofJson {
+    proof_bytes: String, // Base64 encoded
+    public_inputs: Vec<u64>, // GoldilocksField values as u64
+    metadata: ProofMetadataJson,
+}
+
+/// JSON-serializable metadata
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProofMetadataJson {
+    circuit_size: usize,
+    proof_size: usize,
+    num_public_inputs: usize,
+    proving_time_ms: u64,
+    verification_time_ms: u64,
+}
+
+/// Serialize proof to bytes
 pub fn serialize_proof(proof: &ZkProof, format: SerializationFormat) -> Result<Vec<u8>, SerializationError> {
     match format {
         SerializationFormat::Json => {
-            serde_json::to_vec(proof)
+            use base64::Engine;
+            let proof_json = ZkProofJson {
+                proof_bytes: base64::engine::general_purpose::STANDARD.encode(&proof.proof_bytes),
+                public_inputs: proof.public_inputs.iter().map(|f| f.0).collect(),
+                metadata: ProofMetadataJson {
+                    circuit_size: proof.metadata.circuit_size,
+                    proof_size: proof.metadata.proof_size,
+                    num_public_inputs: proof.metadata.num_public_inputs,
+                    proving_time_ms: proof.metadata.proving_time_ms,
+                    verification_time_ms: proof.metadata.verification_time_ms,
+                },
+            };
+            serde_json::to_vec(&proof_json)
                 .map_err(|e| SerializationError::JsonError(e.to_string()))
         }
         SerializationFormat::Binary => {
@@ -39,8 +88,28 @@ pub fn serialize_proof(proof: &ZkProof, format: SerializationFormat) -> Result<V
 pub fn deserialize_proof(data: &[u8], format: SerializationFormat) -> Result<ZkProof, SerializationError> {
     match format {
         SerializationFormat::Json => {
-            serde_json::from_slice(data)
-                .map_err(|e| SerializationError::JsonError(e.to_string()))
+            use base64::Engine;
+            let proof_json: ZkProofJson = serde_json::from_slice(data)
+                .map_err(|e| SerializationError::JsonError(e.to_string()))?;
+            
+            let proof_bytes = base64::engine::general_purpose::STANDARD.decode(&proof_json.proof_bytes)
+                .map_err(|e| SerializationError::InvalidData(format!("Failed to decode base64: {}", e)))?;
+            
+            let public_inputs: Vec<GoldilocksField> = proof_json.public_inputs.iter()
+                .map(|&v| GoldilocksField(v))
+                .collect();
+            
+            Ok(ZkProof {
+                proof_bytes,
+                public_inputs,
+                metadata: ProofMetadata {
+                    circuit_size: proof_json.metadata.circuit_size,
+                    proof_size: proof_json.metadata.proof_size,
+                    num_public_inputs: proof_json.metadata.num_public_inputs,
+                    proving_time_ms: proof_json.metadata.proving_time_ms,
+                    verification_time_ms: proof_json.metadata.verification_time_ms,
+                },
+            })
         }
         SerializationFormat::Binary => {
             deserialize_binary(data)
@@ -61,35 +130,21 @@ fn serialize_binary(proof: &ZkProof) -> Result<Vec<u8>, SerializationError> {
 
     // Write magic number and version
     buffer.extend_from_slice(b"ZKSQ");
-    buffer.push(1); // Version 1
+    buffer.push(2); // Version 2 for new proof format
+
+    // Write proof bytes
+    write_u32(&mut buffer, proof.proof_bytes.len() as u32)?;
+    buffer.extend_from_slice(&proof.proof_bytes);
 
     // Write public inputs
     write_field_elements(&mut buffer, &proof.public_inputs)?;
 
-    // Write witness commitment
-    write_field_elements(&mut buffer, &proof.witness_commitment)?;
-
-    // Write quotient commitment
-    write_field_elements(&mut buffer, &proof.quotient_commitment)?;
-
-    // Write openings
-    write_field_elements(&mut buffer, &proof.openings.witness_evals)?;
-    write_field_element(&mut buffer, proof.openings.quotient_eval)?;
-    write_field_elements(&mut buffer, &proof.openings.permutation_evals)?;
-
-    // Write FRI proof
-    write_field_elements(&mut buffer, &proof.fri_proof.commit_phase_merkle_roots)?;
-    write_field_element(&mut buffer, proof.fri_proof.final_poly)?;
-
-    // Write query rounds
-    write_u32(&mut buffer, proof.fri_proof.query_round_proofs.len() as u32)?;
-    for round in &proof.fri_proof.query_round_proofs {
-        write_field_elements(&mut buffer, &round.leaves)?;
-        write_u32(&mut buffer, round.merkle_paths.len() as u32)?;
-        for path in &round.merkle_paths {
-            write_field_elements(&mut buffer, path)?;
-        }
-    }
+    // Write metadata
+    write_u32(&mut buffer, proof.metadata.circuit_size as u32)?;
+    write_u32(&mut buffer, proof.metadata.proof_size as u32)?;
+    write_u32(&mut buffer, proof.metadata.num_public_inputs as u32)?;
+    write_u64(&mut buffer, proof.metadata.proving_time_ms)?;
+    write_u64(&mut buffer, proof.metadata.verification_time_ms)?;
 
     Ok(buffer)
 }
@@ -110,218 +165,144 @@ fn deserialize_binary(data: &[u8]) -> Result<ZkProof, SerializationError> {
     let mut version = [0u8; 1];
     cursor.read_exact(&mut version)
         .map_err(|e| SerializationError::IoError(e.to_string()))?;
-    if version[0] != 1 {
-        return Err(SerializationError::InvalidData(format!("Unsupported version: {}", version[0])));
+    if version[0] != 2 {
+        return Err(SerializationError::InvalidData(format!("Unsupported version: {}. Only version 2 is supported for new proof format.", version[0])));
     }
+
+    // Read proof bytes
+    let proof_size = read_u32(&mut cursor)? as usize;
+    let mut proof_bytes = vec![0u8; proof_size];
+    cursor.read_exact(&mut proof_bytes)
+        .map_err(|e| SerializationError::IoError(e.to_string()))?;
 
     // Read public inputs
     let public_inputs = read_field_elements(&mut cursor)?;
 
-    // Read witness commitment
-    let witness_commitment = read_field_elements(&mut cursor)?;
-
-    // Read quotient commitment
-    let quotient_commitment = read_field_elements(&mut cursor)?;
-
-    // Read openings
-    let witness_evals = read_field_elements(&mut cursor)?;
-    let quotient_eval = read_field_element(&mut cursor)?;
-    let permutation_evals = read_field_elements(&mut cursor)?;
-
-    // Read FRI proof
-    let commit_phase_merkle_roots = read_field_elements(&mut cursor)?;
-    let final_poly = read_field_element(&mut cursor)?;
-
-    // Read query rounds
-    let num_rounds = read_u32(&mut cursor)? as usize;
-    let mut query_round_proofs = Vec::with_capacity(num_rounds);
-    for _ in 0..num_rounds {
-        let leaves = read_field_elements(&mut cursor)?;
-        let num_paths = read_u32(&mut cursor)? as usize;
-        let mut merkle_paths = Vec::with_capacity(num_paths);
-        for _ in 0..num_paths {
-            merkle_paths.push(read_field_elements(&mut cursor)?);
-        }
-        query_round_proofs.push(crate::prover::proof::FriQueryRound {
-            leaves,
-            merkle_paths,
-        });
-    }
+    // Read metadata
+    let circuit_size = read_u32(&mut cursor)? as usize;
+    let proof_size_meta = read_u32(&mut cursor)? as usize;
+    let num_public_inputs = read_u32(&mut cursor)? as usize;
+    let proving_time_ms = read_u64(&mut cursor)?;
+    let verification_time_ms = read_u64(&mut cursor)?;
 
     Ok(ZkProof {
-        witness_commitment,
-        quotient_commitment,
-        openings: crate::prover::proof::ProofOpenings {
-            witness_evals,
-            quotient_eval,
-            permutation_evals,
-        },
-        fri_proof: crate::prover::proof::FriProof {
-            commit_phase_merkle_roots,
-            query_round_proofs,
-            final_poly,
-        },
+        proof_bytes,
         public_inputs,
+        metadata: crate::prover::ProofMetadata {
+            circuit_size,
+            proof_size: proof_size_meta,
+            num_public_inputs,
+            proving_time_ms,
+            verification_time_ms,
+        },
     })
 }
 
-/// Write a field element
-fn write_field_element(buffer: &mut Vec<u8>, elem: GoldilocksField) -> Result<(), SerializationError> {
-    buffer.extend_from_slice(&elem.0.to_le_bytes());
-    Ok(())
-}
-
-/// Write multiple field elements
-fn write_field_elements(buffer: &mut Vec<u8>, elems: &[GoldilocksField]) -> Result<(), SerializationError> {
-    write_u32(buffer, elems.len() as u32)?;
-    for elem in elems {
-        write_field_element(buffer, *elem)?;
-    }
-    Ok(())
-}
-
-/// Write u32
+/// Write a u32 in little-endian
 fn write_u32(buffer: &mut Vec<u8>, value: u32) -> Result<(), SerializationError> {
     buffer.extend_from_slice(&value.to_le_bytes());
     Ok(())
 }
 
-/// Read a field element
-fn read_field_element<R: Read>(reader: &mut R) -> Result<GoldilocksField, SerializationError> {
-    let mut bytes = [0u8; 8];
-    reader.read_exact(&mut bytes)
-        .map_err(|e| SerializationError::IoError(e.to_string()))?;
-    Ok(GoldilocksField::new(u64::from_le_bytes(bytes)))
+/// Write a u64 in little-endian
+fn write_u64(buffer: &mut Vec<u8>, value: u64) -> Result<(), SerializationError> {
+    buffer.extend_from_slice(&value.to_le_bytes());
+    Ok(())
 }
 
-/// Read multiple field elements
-fn read_field_elements<R: Read>(reader: &mut R) -> Result<Vec<GoldilocksField>, SerializationError> {
-    let len = read_u32(reader)? as usize;
-    let mut elems = Vec::with_capacity(len);
-    for _ in 0..len {
-        elems.push(read_field_element(reader)?);
+/// Write field elements
+fn write_field_elements(buffer: &mut Vec<u8>, elements: &[GoldilocksField]) -> Result<(), SerializationError> {
+    write_u32(buffer, elements.len() as u32)?;
+    for elem in elements {
+        buffer.extend_from_slice(&elem.0.to_le_bytes());
     }
-    Ok(elems)
+    Ok(())
 }
 
-/// Read u32
-fn read_u32<R: Read>(reader: &mut R) -> Result<u32, SerializationError> {
+/// Read a u32 in little-endian
+fn read_u32(cursor: &mut std::io::Cursor<&[u8]>) -> Result<u32, SerializationError> {
     let mut bytes = [0u8; 4];
-    reader.read_exact(&mut bytes)
+    cursor.read_exact(&mut bytes)
         .map_err(|e| SerializationError::IoError(e.to_string()))?;
     Ok(u32::from_le_bytes(bytes))
 }
 
-/// Serialization errors
-#[derive(Debug, Clone)]
-pub enum SerializationError {
-    JsonError(String),
-    IoError(String),
-    InvalidData(String),
+/// Read a u64 in little-endian
+fn read_u64(cursor: &mut std::io::Cursor<&[u8]>) -> Result<u64, SerializationError> {
+    let mut bytes = [0u8; 8];
+    cursor.read_exact(&mut bytes)
+        .map_err(|e| SerializationError::IoError(e.to_string()))?;
+    Ok(u64::from_le_bytes(bytes))
 }
 
-impl std::fmt::Display for SerializationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SerializationError::JsonError(e) => write!(f, "JSON error: {}", e),
-            SerializationError::IoError(e) => write!(f, "IO error: {}", e),
-            SerializationError::InvalidData(e) => write!(f, "Invalid data: {}", e),
-        }
+/// Read field elements
+fn read_field_elements(cursor: &mut std::io::Cursor<&[u8]>) -> Result<Vec<GoldilocksField>, SerializationError> {
+    let count = read_u32(cursor)? as usize;
+    let mut elements = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut bytes = [0u8; 8];
+        cursor.read_exact(&mut bytes)
+            .map_err(|e| SerializationError::IoError(e.to_string()))?;
+        elements.push(GoldilocksField(u64::from_le_bytes(bytes)));
     }
-}
-
-impl std::error::Error for SerializationError {}
-
-/// Implement Serialize for GoldilocksField
-impl Serialize for GoldilocksField {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_u64(self.0)
-    }
-}
-
-/// Implement Deserialize for GoldilocksField
-impl<'de> Deserialize<'de> for GoldilocksField {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = u64::deserialize(deserializer)?;
-        Ok(GoldilocksField::new(value))
-    }
+    Ok(elements)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prover::proof::{FriProof, FriQueryRound, ProofOpenings};
-
-    fn create_test_proof() -> ZkProof {
-        ZkProof {
-            witness_commitment: vec![GoldilocksField::new(123), GoldilocksField::new(456)],
-            quotient_commitment: vec![GoldilocksField::new(789)],
-            openings: ProofOpenings {
-                witness_evals: vec![GoldilocksField::new(111), GoldilocksField::new(222)],
-                quotient_eval: GoldilocksField::new(333),
-                permutation_evals: vec![GoldilocksField::new(444)],
-            },
-            fri_proof: FriProof {
-                commit_phase_merkle_roots: vec![GoldilocksField::new(555)],
-                query_round_proofs: vec![
-                    FriQueryRound {
-                        leaves: vec![GoldilocksField::new(666)],
-                        merkle_paths: vec![vec![GoldilocksField::new(777)]],
-                    },
-                ],
-                final_poly: GoldilocksField::new(888),
-            },
-            public_inputs: vec![GoldilocksField::new(999), GoldilocksField::new(1000)],
-        }
-    }
 
     #[test]
-    fn test_json_roundtrip() {
-        let proof = create_test_proof();
-        
-        let serialized = serialize_proof(&proof, SerializationFormat::Json).unwrap();
-        let deserialized = deserialize_proof(&serialized, SerializationFormat::Json).unwrap();
-        
-        assert_eq!(proof.public_inputs, deserialized.public_inputs);
-        assert_eq!(proof.witness_commitment, deserialized.witness_commitment);
-    }
+    fn test_serialize_deserialize_binary() {
+        // Create a mock proof
+        let proof = ZkProof {
+            proof_bytes: vec![1, 2, 3, 4, 5],
+            public_inputs: vec![GoldilocksField(42), GoldilocksField(123)],
+            metadata: crate::prover::ProofMetadata {
+                circuit_size: 1024,
+                proof_size: 2048,
+                num_public_inputs: 2,
+                proving_time_ms: 1000,
+                verification_time_ms: 100,
+            },
+        };
 
-    #[test]
-    fn test_binary_roundtrip() {
-        let proof = create_test_proof();
-        
+        // Serialize
         let serialized = serialize_proof(&proof, SerializationFormat::Binary).unwrap();
+
+        // Deserialize
         let deserialized = deserialize_proof(&serialized, SerializationFormat::Binary).unwrap();
-        
-        assert_eq!(proof.public_inputs, deserialized.public_inputs);
-        assert_eq!(proof.witness_commitment, deserialized.witness_commitment);
+
+        // Check equality
+        assert_eq!(proof.proof_bytes, deserialized.proof_bytes);
+        assert_eq!(proof.public_inputs.len(), deserialized.public_inputs.len());
+        assert_eq!(proof.metadata.circuit_size, deserialized.metadata.circuit_size);
     }
 
     #[test]
-    fn test_hex_roundtrip() {
-        let proof = create_test_proof();
-        
-        let serialized = serialize_proof(&proof, SerializationFormat::Hex).unwrap();
-        let deserialized = deserialize_proof(&serialized, SerializationFormat::Hex).unwrap();
-        
-        assert_eq!(proof.public_inputs, deserialized.public_inputs);
-    }
+    fn test_serialize_deserialize_json() {
+        // Create a mock proof
+        let proof = ZkProof {
+            proof_bytes: vec![1, 2, 3, 4, 5],
+            public_inputs: vec![GoldilocksField(42), GoldilocksField(123)],
+            metadata: crate::prover::ProofMetadata {
+                circuit_size: 1024,
+                proof_size: 2048,
+                num_public_inputs: 2,
+                proving_time_ms: 1000,
+                verification_time_ms: 100,
+            },
+        };
 
-    #[test]
-    fn test_binary_is_compact() {
-        let proof = create_test_proof();
-        
-        let json_size = serialize_proof(&proof, SerializationFormat::Json).unwrap().len();
-        let binary_size = serialize_proof(&proof, SerializationFormat::Binary).unwrap().len();
-        
-        // Binary should be more compact than JSON
-        assert!(binary_size < json_size);
+        // Serialize
+        let serialized = serialize_proof(&proof, SerializationFormat::Json).unwrap();
+
+        // Deserialize
+        let deserialized = deserialize_proof(&serialized, SerializationFormat::Json).unwrap();
+
+        // Check equality
+        assert_eq!(proof.proof_bytes, deserialized.proof_bytes);
+        assert_eq!(proof.public_inputs.len(), deserialized.public_inputs.len());
+        assert_eq!(proof.metadata.circuit_size, deserialized.metadata.circuit_size);
     }
 }
-

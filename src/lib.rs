@@ -62,18 +62,26 @@ pub mod utils;
 pub mod wasm;
 
 // Production modules
+pub mod api;
+pub mod circuit_registry;
 pub mod config;
+pub mod consent;
+pub mod dashboard;
+pub mod deployment;
 pub mod error;
+pub mod features;
+pub mod monitoring;
+pub mod sdk;
 pub mod security;
 pub mod telemetry;
+pub mod tests;
+pub mod validation;
 
 // Re-exports for convenient access
 pub use compiler::circuit::CircuitCompiler;
 pub use data::commitment::TableCommitment;
 pub use data::merkle::{MerkleProof, MerkleTree};
 pub use data::table::{Column, DataType, Row, Table};
-pub use prover::distributed::{DistributedConfig, DistributedProver, TaskScheduler};
-pub use prover::gpu::{GpuBackend, GpuDevice, GpuProver};
 pub use prover::proof::{ProofResult, ZkProof};
 pub use sql::ast::{Operator, SqlQuery, WhereClause};
 pub use sql::groupby::{GroupByClause, GroupByExecutor, HavingClause};
@@ -85,7 +93,9 @@ pub use sql::window::{WindowExecutor, WindowExpr, WindowFunction, WindowSpec};
 
 // Production re-exports
 pub use config::{ConfigBuilder, ZkSqlConfig};
+pub use consent::{ConsentManager, ConsentToken, FeatureScope};
 pub use error::{DataError, ProofError, Result, SqlError, VerificationError, ZkSqlError};
+pub use features::{FeatureExtractor, FeatureType, FeatureResult};
 pub use security::{InputValidator, SecureBuffer, SecurityConfig};
 pub use telemetry::{init_telemetry, metrics, Metrics, TelemetryConfig};
 
@@ -99,9 +109,20 @@ pub const CHUNK_SIZE: usize = 1000;
 /// Version information
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Initialize ZK-SQL with default configuration
+/// Initialize ZK-SQL with default configuration for AI data sharing
 pub fn init() -> Result<()> {
     init_with_config(ZkSqlConfig::default())
+}
+
+/// Initialize ZK-SQL with AI-focused configuration
+pub fn init_for_ai_sharing(config: ZkSqlConfig) -> Result<()> {
+    config.validate().map_err(|e| ZkSqlError::Config(e))?;
+    init_telemetry(&config.telemetry_config());
+
+    // Initialize consent manager for KVKK/GDPR compliance
+    consent::init_consent_manager()?;
+
+    Ok(())
 }
 
 /// Initialize ZK-SQL with custom configuration

@@ -6,7 +6,6 @@
 use crate::data::merkle::{MerkleTree, MerkleProof};
 use crate::data::poseidon::GoldilocksField;
 use crate::data::table::{Table, Row};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Commitment to a table's current state
@@ -151,7 +150,7 @@ impl QueryWitness {
 }
 
 /// Public inputs for a ZK proof
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct PublicInputs {
     /// Table commitment root
     pub table_root: GoldilocksField,

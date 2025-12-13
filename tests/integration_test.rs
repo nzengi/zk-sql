@@ -16,7 +16,7 @@ use zk_sql::data::merkle::Direction;
 use zk_sql::data::poseidon::GoldilocksField;
 use zk_sql::data::table::{Column, DataType, Table, TableSchema};
 use zk_sql::prover::proof::Prover;
-use zk_sql::prover::verifier::{generate_verification_key, Verifier};
+use zk_sql::prover::verifier::Verifier;
 use zk_sql::sql::executor::QueryExecutor;
 use zk_sql::sql::parser::SqlParser;
 
@@ -321,35 +321,22 @@ fn test_end_to_end_query_with_proof() {
     assert!(circuit.constraints.verify(&witness_values));
 
     // Step 6: Generate proof
-    let prover = Prover::new();
+    let mut prover = Prover::new();
+    let private_witness: Vec<GoldilocksField> = witness_values.iter().cloned().collect();
     let proof_result = prover
-        .prove(&circuit, &witness_values, &public_inputs)
-        .expect("Failed to generate proof");
+        .prove_sql_query("test_query", &public_inputs, &private_witness)
+        .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send>)?;
 
     // Verify proof structure
-    assert!(!proof_result.proof.witness_commitment.is_empty());
-    assert!(!proof_result.proof.quotient_commitment.is_empty());
-    assert!(!proof_result
-        .proof
-        .fri_proof
-        .commit_phase_merkle_roots
-        .is_empty());
+    assert!(!proof_result.proof.proof_bytes.is_empty());
     assert_eq!(
         proof_result.proof.public_inputs.len(),
         public_inputs.to_field_elements().len()
     );
 
-    // Step 7: Generate verification key
-    let circuit_digest = circuit_digest(&circuit.constraints);
-    let vk = generate_verification_key(
-        circuit_digest,
-        circuit.constraints.num_public_inputs,
-        circuit.constraints.num_constraints(),
-    );
-
-    // Step 8: Verify proof
-    let verifier = Verifier::new(vk);
-    let verification_result = verifier.verify(&proof_result.proof);
+    // Step 7: Verify proof
+    let mut verifier = Verifier::new();
+    let verification_result = verifier.verify_proof(&proof_result.proof, "test_query");
 
     assert!(
         verification_result.is_valid,
@@ -502,12 +489,13 @@ fn test_invalid_witness_rejection() {
     assert!(!circuit.constraints.verify(&invalid_witness));
 
     // Try to generate proof with invalid witness
-    let prover = Prover::new();
+    let mut prover = Prover::new();
     let executor = QueryExecutor::new(&table, &commitment);
     let (result, _) = executor.execute(&query).unwrap();
     let public_inputs = executor.get_public_inputs(&query, &result);
 
-    let proof_result = prover.prove(&circuit, &invalid_witness, &public_inputs);
+    let invalid_witness_vec: Vec<GoldilocksField> = invalid_witness.iter().cloned().collect();
+    let proof_result = prover.prove_sql_query("test_query", &public_inputs, &invalid_witness_vec);
     assert!(proof_result.is_err());
 }
 
@@ -577,26 +565,23 @@ fn test_proof_serialization_roundtrip() {
         recompute_public_inputs_from_outputs(&circuit, &base_public_inputs, &witness_values);
     apply_public_inputs_to_witness(&mut witness_values, &circuit, &public_inputs);
 
+    let private_witness: Vec<GoldilocksField> = witness_values.iter().cloned().collect();
     let proof_result = prover
-        .prove(&circuit, &witness_values, &public_inputs)
+        .prove_sql_query("test_query", &public_inputs, &private_witness)
         .unwrap();
 
-    // Serialize proof
-    let serialized = serde_json::to_string(&proof_result.proof).expect("Failed to serialize proof");
+    // Serialize proof using custom serialization
+    use zk_sql::utils::serialization::{serialize_proof, deserialize_proof, SerializationFormat};
+    let serialized = serialize_proof(&proof_result.proof, SerializationFormat::Json)
+        .expect("Failed to serialize proof");
 
     // Deserialize proof
-    let deserialized: zk_sql::prover::proof::ZkProof =
-        serde_json::from_str(&serialized).expect("Failed to deserialize proof");
+    let deserialized = deserialize_proof(&serialized, SerializationFormat::Json)
+        .expect("Failed to deserialize proof");
 
     // Verify deserialized proof
-    let circuit_digest = circuit_digest(&circuit.constraints);
-    let vk = generate_verification_key(
-        circuit_digest,
-        circuit.constraints.num_public_inputs,
-        circuit.constraints.num_constraints(),
-    );
-    let verifier = Verifier::new(vk);
-    let verification_result = verifier.verify(&deserialized);
+    let mut verifier = Verifier::new();
+    let verification_result = verifier.verify_proof(&deserialized, "test_query");
 
     assert!(verification_result.is_valid);
 }

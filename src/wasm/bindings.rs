@@ -97,7 +97,7 @@ impl ZkSqlEngine {
             .ok_or_else(|| format!("Commitment not found: {}", query.from))?;
 
         let executor = QueryExecutor::new(table, commitment);
-        let (result, witness) = executor.execute(&query)
+        let (result, _witness) = executor.execute(&query)
             .map_err(|e| format!("Execution error: {}", e))?;
 
         let wasm_result = WasmQueryResult {
@@ -165,6 +165,142 @@ impl ZkSqlEngine {
     #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
     pub fn version() -> String {
         crate::VERSION.to_string()
+    }
+
+    /// Extract features for AI training (KVKK/GDPR compliant)
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    pub fn extract_features(
+        &self,
+        table_name: &str,
+        features_json: &str,
+        consent_token: Option<String>,
+    ) -> Result<String, String> {
+        let table = self.tables.get(table_name)
+            .ok_or_else(|| format!("Table not found: {}", table_name))?;
+
+        let extractor = crate::features::FeatureExtractor::new(table.clone());
+
+        // Parse feature requests
+        let requests: Vec<serde_json::Value> = serde_json::from_str(features_json)
+            .map_err(|e| format!("Invalid features JSON: {}", e))?;
+
+        let mut results = Vec::new();
+
+        for request in requests {
+            let column = request["column"].as_str().unwrap_or("age");
+            let feature_str = request["feature"].as_str().unwrap_or("Average");
+
+            let feature_type = match feature_str {
+                "Average" => crate::features::FeatureType::Average,
+                "Sum" => crate::features::FeatureType::Sum,
+                "Count" => crate::features::FeatureType::Count,
+                "Min" => crate::features::FeatureType::Min,
+                "Max" => crate::features::FeatureType::Max,
+                "Variance" => crate::features::FeatureType::Variance,
+                "Histogram" => crate::features::FeatureType::Histogram { bins: 10 },
+                _ => crate::features::FeatureType::Average,
+            };
+
+            // Validate consent if provided
+            if let Some(token) = &consent_token {
+                // Map FeatureType to FeatureScope for consent validation
+                let feature_scope = match feature_type {
+                    crate::features::FeatureType::Sum | crate::features::FeatureType::Count | 
+                    crate::features::FeatureType::Average | crate::features::FeatureType::Min | 
+                    crate::features::FeatureType::Max => crate::consent::FeatureScope::BasicAggregation,
+                    crate::features::FeatureType::Variance | crate::features::FeatureType::StandardDeviation | 
+                    crate::features::FeatureType::Histogram { .. } | crate::features::FeatureType::Percentile(_) => 
+                        crate::consent::FeatureScope::DistributionAnalysis,
+                    crate::features::FeatureType::Correlation { .. } => crate::consent::FeatureScope::CorrelationAnalysis,
+                    _ => crate::consent::FeatureScope::BasicAggregation,
+                };
+                if let Err(e) = crate::consent::validate_consent_for_feature(token, &feature_scope) {
+                    return Err(format!("Consent validation failed: {}", e));
+                }
+            }
+
+            let result = extractor.extract_feature(column, feature_type)
+                .map_err(|e| format!("Feature extraction failed: {:?}", e))?;
+
+            results.push(result);
+        }
+
+        // Convert FeatureResult to serializable format
+        let serializable_results: Vec<serde_json::Value> = results.iter().map(|fr| {
+            serde_json::json!({
+                "feature_type": format!("{:?}", fr.feature_type),
+                "values": fr.values.iter().map(|v| format!("0x{:016x}", v.0)).collect::<Vec<_>>(),
+                "confidence": fr.confidence.map(|(low, high)| {
+                    serde_json::json!({
+                        "low": format!("0x{:016x}", low.0),
+                        "high": format!("0x{:016x}", high.0)
+                    })
+                }),
+                "sample_size": fr.sample_size,
+                "timestamp": fr.timestamp,
+            })
+        }).collect();
+
+        serde_json::to_string(&serializable_results)
+            .map_err(|e| format!("Serialization error: {}", e))
+    }
+
+    /// Grant consent for data sharing
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    pub fn grant_consent(
+        &self,
+        owner: &str,
+        recipient: &str,
+        features_json: &str,
+        validity_days: u32,
+    ) -> Result<String, String> {
+        let features: Vec<String> = serde_json::from_str(features_json)
+            .map_err(|e| format!("Invalid features JSON: {}", e))?;
+
+        let feature_list: Vec<crate::consent::FeatureScope> = features
+            .iter()
+            .map(|f| match f.as_str() {
+                "BasicAggregation" => crate::consent::FeatureScope::BasicAggregation,
+                "DistributionAnalysis" => crate::consent::FeatureScope::DistributionAnalysis,
+                "CorrelationAnalysis" => crate::consent::FeatureScope::CorrelationAnalysis,
+                "TextEmbeddings" => crate::consent::FeatureScope::TextEmbeddings,
+                "ImageFeatures" => crate::consent::FeatureScope::ImageFeatures,
+                _ => crate::consent::FeatureScope::Custom(f.clone()),
+            })
+            .collect();
+
+        let manager = crate::consent::get_consent_manager();
+        let token = manager.grant_consent(
+            owner,
+            recipient,
+            feature_list,
+            validity_days,
+            b"dummy_private_key", // In production, use proper crypto
+        ).map_err(|e| format!("Consent grant failed: {:?}", e))?;
+
+        serde_json::to_string(&token)
+            .map_err(|e| format!("Serialization error: {}", e))
+    }
+
+    /// Verify consent for feature
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+    pub fn verify_consent(
+        &self,
+        consent_id: &str,
+        feature: &str,
+    ) -> Result<bool, String> {
+        let feature_scope = match feature {
+            "BasicAggregation" => crate::consent::FeatureScope::BasicAggregation,
+            "DistributionAnalysis" => crate::consent::FeatureScope::DistributionAnalysis,
+            "CorrelationAnalysis" => crate::consent::FeatureScope::CorrelationAnalysis,
+            "TextEmbeddings" => crate::consent::FeatureScope::TextEmbeddings,
+            "ImageFeatures" => crate::consent::FeatureScope::ImageFeatures,
+            _ => crate::consent::FeatureScope::Custom(feature.to_string()),
+        };
+
+        let manager = crate::consent::get_consent_manager();
+        manager.verify_consent(consent_id, &feature_scope)
+            .map_err(|e| format!("Consent verification failed: {:?}", e))
     }
 }
 

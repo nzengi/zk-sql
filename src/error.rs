@@ -32,6 +32,14 @@ pub enum ZkSqlError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Consent management errors
+    #[error("Consent error: {0}")]
+    Consent(String),
+
+    /// Feature extraction errors
+    #[error("Feature extraction error: {0}")]
+    Feature(String),
+
     /// Serialization errors
     #[error("Serialization error: {0}")]
     Serialization(String),
@@ -91,6 +99,32 @@ pub enum DataError {
     /// Empty data
     #[error("Empty data: {context}")]
     EmptyData { context: String },
+}
+
+impl From<crate::data::table::TableError> for DataError {
+    fn from(err: crate::data::table::TableError) -> Self {
+        match err {
+            crate::data::table::TableError::ColumnCountMismatch { expected, got } => {
+                DataError::ColumnCountMismatch { expected, got }
+            }
+            crate::data::table::TableError::ParseError { value, expected_type } => {
+                DataError::InvalidDataType {
+                    column: "unknown".to_string(),
+                    expected: expected_type,
+                    got: value,
+                }
+            }
+            crate::data::table::TableError::ColumnNotFound(name) => {
+                DataError::ColumnNotFound {
+                    table: "unknown".to_string(),
+                    column: name,
+                }
+            }
+            crate::data::table::TableError::IoError(msg) => {
+                DataError::InvalidSchema { reason: msg }
+            }
+        }
+    }
 }
 
 /// SQL parsing and execution errors
@@ -308,6 +342,12 @@ pub enum SecurityError {
 impl From<SecurityError> for ZkSqlError {
     fn from(err: SecurityError) -> Self {
         ZkSqlError::Internal(err.to_string())
+    }
+}
+
+impl From<serde_json::Error> for ZkSqlError {
+    fn from(err: serde_json::Error) -> Self {
+        ZkSqlError::Serialization(err.to_string())
     }
 }
 

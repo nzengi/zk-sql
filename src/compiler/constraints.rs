@@ -30,7 +30,7 @@ impl Variable {
 }
 
 /// A linear combination: c0 + c1*v1 + c2*v2 + ...
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct LinearCombination {
     /// Constant term
     pub constant: GoldilocksField,
@@ -105,7 +105,7 @@ impl LinearCombination {
 
 /// R1CS constraint: A * B = C
 /// where A, B, C are linear combinations
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct R1CSConstraint {
     pub a: LinearCombination,
     pub b: LinearCombination,
@@ -138,7 +138,7 @@ impl R1CSConstraint {
 }
 
 /// Constraint type for SQL operations
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub enum SqlConstraint {
     /// Equality: a - b = 0
     Equality {
@@ -288,7 +288,7 @@ impl SqlConstraint {
                     lhs,
                 )]
             }
-            SqlConstraint::RangeCheck { value, num_bits, bit_vars } => {
+            SqlConstraint::RangeCheck { value, num_bits: _, bit_vars } => {
                 let mut constraints = Vec::new();
                 
                 // Each bit must be 0 or 1: b * (1 - b) = 0

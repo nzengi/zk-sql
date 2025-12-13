@@ -19,6 +19,8 @@ use std::time::Duration;
 pub struct ZkSqlConfig {
     /// General settings
     pub general: GeneralConfig,
+    /// Server settings
+    pub server: ServerConfig,
     /// Database settings
     pub database: DatabaseConfig,
     /// Prover settings
@@ -35,6 +37,7 @@ impl Default for ZkSqlConfig {
     fn default() -> Self {
         Self {
             general: GeneralConfig::default(),
+            server: ServerConfig::default(),
             database: DatabaseConfig::default(),
             prover: ProverConfig::default(),
             security: SecurityConfigWrapper::default(),
@@ -241,6 +244,68 @@ impl Default for GeneralConfig {
             name: "zk-sql".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             environment: Environment::Development,
+        }
+    }
+}
+
+/// Server configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    /// Server host address
+    pub host: String,
+    /// Server port
+    pub port: u16,
+    /// Enable CORS
+    pub cors_enabled: bool,
+    /// Maximum request body size in bytes
+    pub max_body_size: usize,
+    /// Request timeout in seconds
+    pub request_timeout_secs: u64,
+    /// Number of worker threads
+    pub workers: usize,
+    /// Enable health check endpoint
+    pub health_check_enabled: bool,
+    /// Enable metrics endpoint
+    pub metrics_enabled: bool,
+    /// Rate limiting configuration
+    pub rate_limit: RateLimitConfig,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".to_string(),
+            port: 8080,
+            cors_enabled: true,
+            max_body_size: 50 * 1024 * 1024, // 50MB
+            request_timeout_secs: 300, // 5 minutes
+            workers: num_cpus::get(),
+            health_check_enabled: true,
+            metrics_enabled: true,
+            rate_limit: RateLimitConfig::default(),
+        }
+    }
+}
+
+/// Rate limiting configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RateLimitConfig {
+    /// Requests per second limit
+    pub requests_per_second: u32,
+    /// Burst size
+    pub burst_size: u32,
+    /// Enable rate limiting
+    pub enabled: bool,
+}
+
+impl Default for RateLimitConfig {
+    fn default() -> Self {
+        Self {
+            requests_per_second: 100,
+            burst_size: 200,
+            enabled: true,
         }
     }
 }

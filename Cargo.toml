@@ -17,6 +17,14 @@ include = ["src/**/*", "benches/**/*", "Cargo.toml", "README.md", "LICENSE"]
 name = "zk_sql"
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "zk-sql"
+path = "src/main.rs"
+
+[[bin]]
+name = "zk-sql-demo"
+path = "demo.rs"
+
 [features]
 default = ["std"]
 std = []
@@ -79,11 +87,51 @@ chrono = { version = "0.4", default-features = false, features = [
     "clock",
 ] }
 
+# Base64 encoding
+base64 = "0.22"
+
+# CPU detection
+num_cpus = "1.16"
+
+# Prometheus metrics
+prometheus = "0.13"
+
+# System info for monitoring
+sys-info = "0.9"
+
+# Async traits
+async-trait = "0.1"
+
+
 # Secure memory handling
 zeroize = { version = "1.7", features = ["derive"] }
 
 # Configuration
 config = "0.14"
+
+# ZK Proof System - Custom implementation for demo
+# plonky2 = "0.2"  # Uncomment for production with nightly Rust
+# plonky2_field = "0.2"
+
+# HTTP Server
+axum = { version = "0.7", features = ["json", "macros"] }
+axum-extra = { version = "0.9", features = ["typed-header"] }
+tokio = { version = "1.0", features = ["full"] }
+tower = "0.4"
+tower-http = { version = "0.5", features = ["cors", "fs", "trace"] }
+
+# Additional utilities
+uuid = { version = "1.0", features = ["v4"] }
+
+# HTTP client for SDK
+reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
+
+# Web UI Dependencies
+maud = "0.26"  # HTML templating
+tower-sessions = "0.12"  # Session management
+oauth2 = { version = "4.4", features = ["reqwest"] }  # OAuth support
+lettre = { version = "0.11", features = ["tokio1-native-tls"] }  # Email notifications
+mime_guess = "2.0"
 
 # Lazy static for global state
 lazy_static = "1.4"

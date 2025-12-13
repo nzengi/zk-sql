@@ -15,7 +15,7 @@ pub enum Direction {
 }
 
 /// A single step in a Merkle proof
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct MerkleProofStep {
     /// Sibling hash at this level
     pub sibling: GoldilocksField,
@@ -24,7 +24,7 @@ pub struct MerkleProofStep {
 }
 
 /// Merkle proof for a single leaf
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct MerkleProof {
     /// Index of the leaf
     pub leaf_index: usize,

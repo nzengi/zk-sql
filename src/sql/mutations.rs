@@ -118,7 +118,7 @@ impl DeleteStatement {
 }
 
 /// Proof of a mutation operation
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct MutationProof {
     /// Type of mutation
     pub mutation_type: String,
@@ -135,7 +135,7 @@ pub struct MutationProof {
 }
 
 /// Proof for a single row mutation
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct RowMutationProof {
     /// Row index
     pub row_index: usize,
@@ -150,7 +150,7 @@ pub struct RowMutationProof {
 }
 
 /// Serializable Merkle proof data
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct MerkleProofData {
     pub leaf_index: usize,
     pub leaf: GoldilocksField,
